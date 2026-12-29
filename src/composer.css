@@ -1,0 +1,67 @@
+/* 沿用宿主的编辑器、附件和命令菜单。把工具行的分组展开成同一组 flex 项，
+   用原控件换行，避免切换选项时重新挂载组件或迁移 DOM。 */
+[data-composer-card]:has([data-dsm-tools]) > [data-input-scroll] + div {
+  gap: 0 6px;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+[data-composer-card]:has([data-dsm-tools]) > [data-input-scroll] + div > div:not([hidden]):has(> [data-slot="conversation.input.left"]),
+[data-dsm-tools] {
+  display: contents;
+}
+[data-dsm-tools] > button:first-child {
+  margin-inline-end: auto;
+}
+[data-composer-card]:has([data-dsm-tools]) > [data-input-scroll] + div > div:has([data-slot="conversation.input.model"]) {
+  gap: 6px;
+  max-width: 100%;
+}
+[data-composer-card]:has([data-dsm-tools]) [data-slot="conversation.input.model"] {
+  --dsh-composer-model-text-display: none;
+  --dsh-composer-model-icon-display: block;
+}
+
+/* 右侧只常驻 Review 和模型。Codex 的速度按钮与原生模型选择器共用同一个 Slot。 */
+[data-composer-card]:has([data-dsm-tools="false"]) :is(
+  div:has(> [data-slot="conversation.input.permission"]),
+  [data-slot="conversation.input.left"] > [data-plugin]:not([data-plugin="dsh-mobile"]),
+  [data-slot="conversation.input.right"] > [data-slot-item]:not(:has(.review-composer-btn)),
+  [data-slot="conversation.input.model"] > div > :has(+ div > button[aria-haspopup="menu"])
+),
+[data-composer-card]:has([data-dsm-tools="false"]) + [data-composer-dock] {
+  display: none !important;
+}
+
+/* 额外控件和统计在上，常用操作仍在底边。活动面板的 hidden 状态由宿主管理。 */
+[data-composer-card]:has([data-dsm-tools="true"]) + [data-composer-dock] {
+  order: -1;
+  padding: 0 0 4px;
+}
+[data-composer-card]:has([data-dsm-tools="true"]) :is(
+  [data-input-scroll] + div > div:has([data-slot="conversation.input.right"]),
+  div:not([hidden]):has(> [data-slot="conversation.input.right"]),
+  [data-slot="conversation.input.model"] > div:has(> :first-child + div > button[aria-haspopup="menu"])
+) {
+  display: contents;
+}
+[data-composer-card]:has([data-dsm-tools="true"]) :is(
+  div:has(> [data-slot="conversation.input.permission"]),
+  [data-slot="conversation.input.left"] > [data-plugin]:not([data-plugin="dsh-mobile"]) > *,
+  [data-slot="conversation.input.right"] > [data-slot-item]:not(:has(.review-composer-btn)) > *,
+  [data-slot="conversation.input.model"] > div > :has(+ div > button[aria-haspopup="menu"]),
+  [data-dsm-terminal]
+) {
+  order: -2;
+  margin-bottom: 4px;
+}
+[data-composer-card]:has([data-dsm-tools="true"]) > [data-input-scroll] + div::before {
+  content: "";
+  flex-basis: 100%;
+  order: -1;
+}
+
+/* 没有输入栏、活动面板接管工具行或终端已展开时，不动 Global Terminal。 */
+[data-slot="main"]:has([data-composer-card] > [data-input-scroll] + div > :not([hidden]) [data-dsm-tools])
+  ~ .dgt[data-open="false"]:has(> .dgt-bar > button[aria-expanded="false"]) {
+  display: none;
+}

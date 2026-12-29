@@ -1,0 +1,79 @@
+/* 只调整包含当前开关的会话。保留宿主给侧栏和系统标题栏预留的空间。 */
+header:has([data-dsm-header]) {
+  position: relative;
+  min-height: 46px;
+  padding: 4px 8px;
+  align-items: center;
+}
+header:has([data-dsm-header]) [data-slot="conversation.session.header"] > :has(> [data-conversation-header-corner]) {
+  padding-inline-start: max(0px, var(--dsh-frame-leading-clearance, 0px) - 8px);
+  flex-wrap: wrap;
+  gap: 0 4px;
+}
+
+/* 将标题和右侧控件放在首行。展开后原操作区在下方自然换行。 */
+header:has([data-dsm-header]) :is(:has(> [data-slot="conversation.session.header.utilities"]), :has(> nav + div > [data-slot="conversation.session.header.actions"])) {
+  display: contents;
+}
+header:has([data-dsm-header]) nav:has(+ div > [data-slot="conversation.session.header.actions"]) {
+  flex: 1;
+}
+header:has([data-dsm-header]) [data-conversation-header-corner] {
+  margin: 0;
+}
+header:has([data-dsm-header]) :is(
+  div:has(> [data-slot="conversation.session.header.actions"]),
+  [data-slot="conversation.session.header.utilities"] > :not([data-plugin="dsh-mobile"]) > *,
+  [data-slot="conversation.session.header.utilities"] + [data-slot-factory="contextMenu.button"] > *
+) {
+  order: 2;
+}
+header:has([data-dsm-header="actions"]) [data-slot="conversation.session.header"] > :has(> [data-conversation-header-corner])::after {
+  content: "";
+  flex-basis: 100%;
+  order: 1;
+}
+header:has([data-dsm-header="actions"]) div:has(> [data-slot="conversation.session.header.actions"]) {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+header:has([data-dsm-header]:not([data-dsm-header="actions"])) :is(
+  div:has(> [data-slot="conversation.session.header.actions"]),
+  [data-slot="conversation.session.header.utilities"] > :not([data-plugin="dsh-mobile"]),
+  [data-slot="conversation.session.header.utilities"] + [data-slot-factory="contextMenu.button"]
+) {
+  display: none !important;
+}
+header:has([data-dsm-header]:not([data-dsm-header="views"])) div:has(> [data-conversation-tabs]) {
+  /* DSH 根据标签行实际宽度把视图移入更多。折叠时保留测量宽度，避免丢失当前标签。 */
+  position: absolute;
+  inset: 0 0 auto;
+  visibility: hidden;
+  pointer-events: none;
+}
+header:has([data-dsm-header="views"]) div:has(> [data-conversation-tabs]) {
+  margin: 14px 0 0;
+  padding-inline: 12px;
+}
+[data-dsm-header] {
+  display: inline-flex;
+  align-items: center;
+}
+[data-dsm-header] button, [data-dsm-tools] > button {
+  min-width: 36px;
+  min-height: 36px;
+  padding-inline: 6px;
+  gap: 4px;
+}
+[data-dsm-header] button[aria-expanded="true"], [data-dsm-tools] > button[aria-expanded="true"] {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-state-business-primary);
+}
+.dsm-ellipsis { font-size: 20px; line-height: 1; }
+.dsm-view {
+  color: var(--dsw-alias-state-business-primary);
+  max-width: min(22vw, 100px);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}

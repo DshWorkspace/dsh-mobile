@@ -1,0 +1,34 @@
+import { Header } from './header.jsx'
+import { Tools } from './tools.jsx'
+import header from './header.css'
+import composer from './composer.css'
+
+const id = 'dsh-mobile'
+const labels = {
+  zh: { views: '切换视图', actions: '会话操作', tools: '输入工具', terminal: '终端' },
+  en: { views: 'Switch view', actions: 'Session actions', tools: 'Composer tools', terminal: 'Terminal' },
+}
+
+export const inject = ['slots', 'locale', 'uiResponsive']
+
+/** 只在目标设备的既有 Slot 内放开关。原组件继续负责输入状态、弹窗和命令。 */
+export function apply(ctx) {
+  ctx.effect(() => ctx.locale.register(id, labels))
+  ctx.effect(() => {
+    const style = document.createElement('style')
+    style.dataset.plugin = id
+    style.textContent = header + composer
+    document.head.append(style)
+    return () => style.remove()
+  })
+  function mount(name, Control) {
+    function Mobile({ useMobile, useMediaQuery, sessionId, t }) {
+      const mobile = useMobile()
+      const narrow = useMediaQuery('(width < 768px)')
+      return mobile && narrow ? <Control key={sessionId} t={t} /> : null
+    }
+    ctx.slots.inject(name, () => ctx.slots.register({ name, id, order: 100, locale: id }, Mobile))
+  }
+  mount('conversation.session.header.utilities', Header)
+  mount('conversation.input.left', Tools)
+}

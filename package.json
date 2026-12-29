@@ -1,0 +1,27 @@
+{
+  "name": "dsh-mobile",
+  "version": "0.0.0",
+  "description": "在手机上收起 DSH 会话工具栏，保留原有编辑器和插件操作",
+  "type": "module",
+  "icon": "./assets/mobile.svg",
+  "engines": { "node": ">=24.9.0", "dsh": ">=0.4.0-rc.1" },
+  "exports": {
+    ".": "./src/host.js",
+    "./client": "./dist/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": ["assets/mobile.svg", "dist/client.js", "src/host.js", "cordis.patch.yml", "manual/"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web", "external": ["react", "react/jsx-runtime", "@deepseek-ai/dsh-client-ui-primitives"] }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "package:plugin": "npm run build && node scripts/package.mjs",
+    "test": "npm run package:plugin && npm run test:web",
+    "test:web": "node test/web.mjs",
+    "test:integration": "node --test test/integration.mjs"
+  },
+  "devDependencies": { "esbuild": "0.28.2", "playwright-core": "1.49.1" }
+}
