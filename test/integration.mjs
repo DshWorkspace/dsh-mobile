@@ -188,6 +188,78 @@ test('Codex 模型行独立于输入工具，预测、终端及 Review 保留原
   assert.deepEqual(web.errors, [])
 })
 
+test('连续跨档复用标题，保存期间可以再次拖动，只追加最后松手的档位', { timeout: 120000 }, async t => {
+  const web = await start(t)
+  const page = await skin(web, true)
+  const picker = page.locator(mobileModel)
+  const menu = page.locator('[data-model-menu]')
+  await picker.locator(modelButton).tap()
+  const slider = menu.getByRole('slider')
+  await slider.waitFor()
+  await settle(menu)
+  const { x, y, width, height } = await slider.boundingBox()
+  const cdp = await page.context().newCDPSession(page)
+  const touch = (type, fraction) => cdp.send('Input.dispatchTouchEvent', {
+    type, touchPoints: fraction == null ? [] : [{ x: x + width * fraction, y: y + height / 2 }],
+  })
+  const sent = []
+  const hold = Promise.withResolvers()
+  const last = Promise.withResolvers()
+  const received = Promise.withResolvers()
+  t.after(() => { hold.resolve(); last.resolve() })
+  await page.route('**/api/codex/thread-action', async route => {
+    const action = route.request().postDataJSON()
+    if (action.action === 'model') {
+      sent.push(action.reasoningEffort)
+      if (sent.length === 2) received.resolve()
+      await (sent.length === 1 ? hold : last).promise
+    }
+    await route.continue()
+  })
+  const levels = await menu.locator('[data-codex-model-row]').evaluateHandle(row => {
+    const events = { changed: 0, native: 0 }
+    new MutationObserver(records => { events.changed += records.length })
+      .observe(row, { subtree: true, childList: true, characterData: true })
+    row.closest('[data-model-menu]').addEventListener('input', () => events.native++)
+    return events
+  })
+  await touch('touchStart', .19)
+  for (const [position, id] of [[.5, 'xhigh'], [.68, 'max'], [.5, 'xhigh']]) {
+    await touch('touchMove', position)
+    await menu.locator(`[data-codex-effort="${id}"]`).waitFor()
+  }
+  assert.deepEqual(sent, [])
+  await touch('touchEnd')
+  await menu.locator('[role="slider"][aria-busy="true"]').waitFor()
+  assert.notEqual(await slider.getAttribute('aria-disabled'), 'true')
+  assert.deepEqual(await levels.jsonValue(), { changed: 0, native: 0 })
+  await touch('touchStart', .5)
+  await touch('touchMove', .84)
+  await menu.locator('[data-codex-effort="ultra"]').waitFor()
+  await touch('touchEnd')
+  // 再次选回最初的 medium 时，服务器尚未确认 xhigh，不能按旧值判定成无操作。
+  await slider.press('Home')
+  await slider.press('ArrowRight')
+  await menu.locator('[data-codex-effort="medium"]').waitFor()
+  hold.resolve()
+  await received.promise
+  assert.deepEqual(sent, ['xhigh', 'medium'])
+  assert.equal(await slider.getAttribute('aria-valuetext'), 'medium')
+  last.resolve()
+  await menu.locator('[role="slider"][aria-busy="false"]').waitFor()
+  assert.deepEqual(web.calls.filter(c => c.method === 'thread/settings/update').map(c => c.params.effort), sent)
+  assert.equal(await picker.locator('[data-codex-effort]').getAttribute('data-codex-effort'), 'medium')
+  // 最后一次失败后回到已确认的档位，键盘可以直接重试。
+  await page.route('**/api/codex/thread-action', route => route.fulfill({ status: 400, json: { error: '模拟调档失败' } }), { times: 1 })
+  await slider.press('End')
+  await page.getByText(/模拟调档失败/).first().waitFor()
+  assert.equal(await slider.getAttribute('aria-valuetext'), 'medium')
+  await page.keyboard.press('ArrowRight')
+  await picker.locator('[data-codex-effort="high"]').waitFor()
+  assert.equal(await slider.getAttribute('aria-valuetext'), 'high')
+  assert.deepEqual(web.errors, [])
+})
+
 test('手机模型栏可直接切速、拖动和重置强度、搜索切换模型', { timeout: 120000 }, async t => {
   const web = await start(t)
   const page = await skin(web, true)
@@ -297,8 +369,8 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
     if (cancel) {
       await touch('touchCancel')
       assert.equal(await slider.getAttribute('aria-valuetext'), 'low')
-      assert.doesNotMatch(await menu.innerText(), /xhigh/i)
       await settle(menu)
+      assert.doesNotMatch(await menu.innerText(), /xhigh/i)
       assert.ok(Math.abs((await thumb.boundingBox()).x - origin.x) < 1)
     } else {
       await adjust(() => touch('touchEnd'), { model: 'gpt-test', effort: 'xhigh' })
