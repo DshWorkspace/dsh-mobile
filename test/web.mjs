@@ -32,19 +32,18 @@ async function measure(page) {
   })
 }
 
-/** 悬浮入口不能挡住编辑器和操作行。实际命中测试还可发现透明祖先吞掉点击。 */
+// 隐藏时也要确认诊断插件确实挂载，避免把插件加载失败误判为隐藏成功。
+const launcher = page => page.locator('button[aria-label^="NodeJS inspector and Host CPU captures"]')
+
+/** 检查浮钮已退出布局，且没有透明浮层拦截发送和停止。 */
 async function checkInspector(page, primary) {
-  const launcher = page.getByRole('button', { name: /^NodeJS inspector and Host CPU captures/ })
-  await launcher.waitFor()
+  await launcher(page).waitFor({ state: 'attached' })
   await settle(page)
-  const [button, seat] = await Promise.all([launcher.boundingBox(), page.locator('[data-composer-seat]:visible').first().boundingBox()])
-  assert.ok(button.y >= 0 && button.y + button.height <= seat.y, JSON.stringify({ button, seat }))
-  for (const control of [primary, launcher]) {
-    assert.ok(await control.evaluate(node => {
-      const r = node.getBoundingClientRect()
-      return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
-    }), await control.getAttribute('aria-label'))
-  }
+  assert.equal(await launcher(page).boundingBox(), null)
+  assert.ok(await primary.evaluate(node => {
+    const r = node.getBoundingClientRect()
+    return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+  }), await primary.getAttribute('aria-label'))
 }
 
 test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', { timeout: 120000 }, async t => {
@@ -91,6 +90,7 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
   await page.keyboard.insertText('第二行')
   await settle(page)
   assert.equal(await editor.innerText(), '检查连接\n第二行')
+  if (inspector) await checkInspector(page, button('Send message'))
   await button('Send message').click()
   await button('Stop generating').waitFor()
   await page.locator('[data-dsm-header]').waitFor()
@@ -186,6 +186,7 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
     assert.match(await editor.textContent(), /草稿保留/)
     assert.ok(await editor.evaluate(el => el === document.activeElement))
     if (width >= 768) assert.ok((await measure(page)).header >= 76)
+    if (inspector) assert.equal(await launcher(page).isVisible(), width >= 768)
   }
   await attachments.getByRole('button', { name: 'Remove image test.png' }).click()
   for (const modifier of ['Control', 'Meta']) {
@@ -198,6 +199,7 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
   }
   const desktop = await visit(false)
   assert.equal(await desktop.locator('[data-dsm-tools], [data-dsm-header]').count(), 0)
+  if (inspector) await launcher(desktop).waitFor()
   const desktopInput = desktop.locator('[data-composer-input]:visible').first()
   await desktopInput.click()
   await desktop.keyboard.insertText('桌面发送')
@@ -228,13 +230,25 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
   const enabled = desktop.getByRole('switch', { name: 'Enable dsh-mobile', exact: true })
   await enabled.click()
   await tools.waitFor({ state: 'detached' })
+  if (inspector) await launcher(page).waitFor()
   await button('Open sidebar').click()
   await drawer.waitFor()
   assert.equal(await requestBack(page), false)
   assert.ok(await drawer.isVisible())
   await enabled.click()
   await tools.waitFor()
+  if (inspector) await launcher(page).waitFor({ state: 'hidden' })
   assert.equal(await requestBack(page), true)
   await drawer.waitFor({ state: 'hidden' })
+  if (inspector) {
+    // 从宽屏返回手机布局时，原生菜单也不能留在浮层中。
+    await page.setViewportSize({ width: 768, height: 745 })
+    await launcher(page).click()
+    const captures = page.getByText('Captured stalls', { exact: true })
+    await captures.waitFor()
+    await page.setViewportSize({ width: 390, height: 745 })
+    await tools.waitFor()
+    await captures.waitFor({ state: 'hidden' })
+  }
   assert.deepEqual(errors, [])
 })

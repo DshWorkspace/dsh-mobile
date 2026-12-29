@@ -1,3 +1,4 @@
+import { useLayoutEffect } from 'react'
 import { Header } from './header.jsx'
 import { Tools } from './tools.jsx'
 import { installBack } from './back.js'
@@ -11,6 +12,16 @@ const labels = {
 }
 
 export const inject = ['slots', 'locale', 'uiResponsive']
+
+const inspectorLauncher = '[data-slot="shell.overlay"] > [data-plugin="@deepseek-ai/dsh-experimental-inspector"] button[aria-haspopup="menu"]'
+
+/** 诊断入口独立于会话。宽屏已打开的菜单通过 Portal 渲染，隐藏按钮时还需让原控件收起它。 */
+function MobileOverlay() {
+  useLayoutEffect(() => {
+    document.querySelector(`${inspectorLauncher}[aria-expanded="true"]`)?.click()
+  }, [])
+  return <style>{`${inspectorLauncher} { display: none; }`}</style>
+}
 
 /** 只在目标设备的既有 Slot 内放开关。原组件继续负责输入状态、弹窗和命令。 */
 export function apply(ctx) {
@@ -30,6 +41,7 @@ export function apply(ctx) {
     }
     scope.slots.inject(name, () => scope.slots.register({ name, id, order: 100, locale: id, inject: injectProps }, Mobile))
   }
+  mount(ctx, 'shell.overlay', MobileOverlay)
   mount(ctx, 'conversation.session.header.utilities', Header)
   ctx.inject(['sessions', 'conversation'], scope => {
     const inputFor = id => scope.conversation.input.for(scope.sessions.scope(id))

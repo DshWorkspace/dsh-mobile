@@ -66,11 +66,3 @@
   ~ .dgt[data-open="false"]:has(> .dgt-bar > button[aria-expanded="false"]) {
   display: none;
 }
-
-/* 限制原生诊断按钮的拖动范围。短屏时上沿也要给 34px 按钮留出空间。 */
-[data-shell-overlay][data-dsm-composer] [data-slot="shell.overlay"] >
-  [data-plugin="@deepseek-ai/dsh-experimental-inspector"] span:has(> button[aria-haspopup="menu"]) {
-  --dsm-track-end: max(34px, min(calc(100% - 16px), calc(var(--dsm-composer-top) - 8px)));
-  top: min(92px, calc(var(--dsm-track-end) - 34px));
-  bottom: calc(100% - var(--dsm-track-end));
-}
