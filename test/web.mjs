@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { openHost } from './host.mjs'
 
@@ -68,12 +70,33 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
   const tools = page.locator('[data-dsm-tools] > button').first()
   const button = name => page.getByRole('button', { name, exact: true }).first()
   await tools.waitFor()
+  // 候选菜单先处理 Enter。用隔离工作区中的文件确认真正选中了引用。
+  await writeFile(join(host.home, 'mobile-reference.txt'), '')
   await editor.click()
+  await page.keyboard.insertText('@mobile-reference')
+  await page.locator('[data-trigger-menu]').getByText('mobile-reference.txt', { exact: true }).first().waitFor()
+  await editor.press('Enter')
+  await page.locator('[data-trigger-menu]').waitFor({ state: 'hidden' })
+  assert.match(await editor.innerText(), /mobile-reference\.txt/)
+  await editor.press('Control+a')
   await page.keyboard.insertText('检查连接')
+  await editor.press('Enter')
+  await page.keyboard.insertText('第二行')
+  await settle(page)
+  assert.equal(await editor.innerText(), '检查连接\n第二行')
   await button('Send message').click()
   await button('Stop generating').waitFor()
   await page.locator('[data-dsm-header]').waitFor()
+  await page.locator('[data-conversation-scroll]').getByText('检查连接 第二行', { exact: true }).first().waitFor()
   await settle(page)
+  await editor.click()
+  await page.keyboard.insertText('排队前')
+  await editor.press('Enter')
+  await page.keyboard.insertText('继续编辑')
+  assert.equal(await editor.innerText(), '排队前\n继续编辑')
+  assert.equal(await page.locator('[data-queue-dock]').count(), 0)
+  await editor.press('Control+a')
+  await editor.press('Backspace')
   const sizes = {}
   for (const width of [360, 390, 430, 767]) {
     await page.setViewportSize({ width, height: 745 })
@@ -118,7 +141,7 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
   await tools.click()
   const upload = page.locator('[data-composer-card] input[type=file]').first()
   await upload.setInputFiles({ name: 'test.png', mimeType: 'image/png',
-    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64') })
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==', 'base64') })
   const attachments = page.locator('[data-slot="conversation.input.attachments"]')
   await attachments.locator('button').first().waitFor()
   await tools.click()
@@ -130,6 +153,7 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
   await editor.click()
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Input.imeSetComposition', { text: '草稿', selectionStart: 2, selectionEnd: 2 })
+  await editor.dispatchEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229, bubbles: true })
   await cdp.send('Input.insertText', { text: '草稿' })
   await page.keyboard.insertText('保留')
   assert.match(await editor.textContent(), /草稿保留/)
@@ -141,8 +165,22 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
     assert.ok(await editor.evaluate(el => el === document.activeElement))
     if (width >= 768) assert.ok((await measure(page)).header >= 76)
   }
+  await attachments.getByRole('button', { name: 'Remove image test.png' }).click()
+  for (const modifier of ['Control', 'Meta']) {
+    await editor.click()
+    await page.keyboard.insertText(modifier)
+    await editor.press(modifier + '+Enter')
+    await button('Stop generating').waitFor()
+    await button('Stop generating').click()
+    await button('Send message').waitFor()
+  }
   const desktop = await visit(false)
   assert.equal(await desktop.locator('[data-dsm-tools], [data-dsm-header]').count(), 0)
+  const desktopInput = desktop.locator('[data-composer-input]:visible').first()
+  await desktopInput.click()
+  await desktop.keyboard.insertText('桌面发送')
+  await desktopInput.press('Enter')
+  await desktop.getByRole('button', { name: 'Stop generating', exact: true }).first().waitFor()
   await button('Open sidebar').click()
   const drawer = page.locator('[data-shortcut-modal=sidebar][aria-modal=true]')
   await drawer.waitFor()

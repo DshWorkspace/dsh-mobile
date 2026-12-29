@@ -21,14 +21,18 @@ export function apply(ctx) {
     document.head.append(style)
     return () => style.remove()
   })
-  function mount(name, Control) {
-    function Mobile({ useMobile, useMediaQuery, sessionId, t }) {
+  function mount(scope, name, Control, injectProps) {
+    function Mobile({ useMobile, useMediaQuery, sessionId, t, input }) {
       const mobile = useMobile()
       const narrow = useMediaQuery('(width < 768px)')
-      return mobile && narrow ? <Control key={sessionId} t={t} /> : null
+      return mobile && narrow ? <Control key={sessionId} t={t} input={input} /> : null
     }
-    ctx.slots.inject(name, () => ctx.slots.register({ name, id, order: 100, locale: id }, Mobile))
+    scope.slots.inject(name, () => scope.slots.register({ name, id, order: 100, locale: id, inject: injectProps }, Mobile))
   }
-  mount('conversation.session.header.utilities', Header)
-  mount('conversation.input.left', Tools)
+  mount(ctx, 'conversation.session.header.utilities', Header)
+  ctx.inject(['sessions', 'conversation'], scope => {
+    mount(scope, 'conversation.input.left', Tools, id => ({
+      input: scope.conversation.input.for(scope.sessions.scope(id)),
+    }))
+  })
 }
