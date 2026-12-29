@@ -382,6 +382,68 @@ test('连续跨档复用标题，保存期间可以再次拖动，只追加最�
   assert.deepEqual(web.errors, [])
 })
 
+/** 切换子页后菜单会按新内容高度重新定位。等搜索框稳定可点，再检查可视范围。 */
+async function findModel(menu, name) {
+  await menu.locator('[data-codex-model-row]').tap()
+  const input = menu.getByRole('searchbox')
+  await input.tap()
+  const panel = await menu.boundingBox()
+  assert.ok(panel.y >= 0 && panel.y + panel.height <= menu.page().viewportSize().height, JSON.stringify(panel))
+  assert.equal(await input.inputValue(), '')
+  await input.fill(name)
+  return menu.getByRole('menuitemradio')
+}
+
+test('切换模型立即回到原卡片，失败回退，卡外关闭后迟到的回执不再打开卡片', { timeout: 120000 }, async t => {
+  const web = await start(t)
+  const page = await skin(web, true)
+  const model = page.locator(mobileModel).locator(modelButton).last()
+  const menu = page.locator('[data-model-menu]')
+  const row = menu.locator('[data-codex-model-row]')
+  const slider = menu.getByRole('slider')
+  await model.tap()
+  const card = await menu.elementHandle()
+  const writes = () => web.calls.filter(row => row.method === 'thread/settings/update').map(row => row.params)
+  const action = '**/api/codex/thread-action'
+
+  for (const fail of [true, false]) {
+    const hold = Promise.withResolvers()
+    await page.route(action, async route => {
+      await hold.promise
+      if (fail) await route.fulfill({ status: 400, json: { error: '模拟切换模型失败' } })
+      else await route.continue()
+    }, { times: 1 })
+    const option = await findModel(menu, 'Top max')
+    const [request] = await Promise.all([page.waitForRequest(action), option.tap()])
+    try {
+      // 保持请求挂起，证明目标档位与可用范围不依赖回执。
+      await row.filter({ hasText: 'Top max' }).waitFor()
+      assert.equal(await slider.getAttribute('aria-valuetext'), 'high')
+      assert.equal(await slider.getAttribute('aria-valuemax'), '1')
+      assert.ok(await card.evaluate(node => node.isConnected && !node.inert))
+      assert.deepEqual(writes(), [])
+      if (!fail) {
+        await page.touchscreen.tap(4, 4)
+        await menu.waitFor({ state: 'detached' })
+      }
+    } finally {
+      hold.resolve()
+    }
+    assert.equal((await request.response()).status(), fail ? 400 : 200)
+    if (fail) {
+      await page.getByText(/模拟切换模型失败/).first().waitFor()
+      await row.filter({ hasText: 'Test Model' }).waitFor()
+      assert.equal(await slider.getAttribute('aria-valuetext'), 'medium')
+      assert.ok(await card.evaluate(node => node.isConnected && !node.inert))
+    }
+  }
+  await model.getByText('Top max', { exact: true }).waitFor()
+  await settle(model)
+  assert.equal(await menu.count(), 0)
+  assert.deepEqual(writes(), [{ threadId: id, model: 'top-max', effort: 'high' }])
+  assert.deepEqual(web.errors, [])
+})
+
 test('手机模型栏可直接切速、拖动和重置强度、搜索切换模型', { timeout: 120000 }, async t => {
   const web = await start(t)
   const page = await skin(web, true)
@@ -585,39 +647,36 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
   assert.match(await model.innerText(), /medium/i)
 
   async function search(name, changes) {
-    await modelRow.tap()
-    // 切换子页后菜单会按新内容高度重新定位。等搜索框稳定可点，再检查可视范围。
-    const input = menu.getByRole('searchbox')
-    await input.tap()
-    const panel = await menu.boundingBox()
-    assert.ok(panel.y >= 0 && panel.y + panel.height <= page.viewportSize().height, JSON.stringify(panel))
-    await input.fill(name)
-    const option = menu.getByRole('menuitemradio')
-    await choose(() => option.tap(), changes)
-    await menu.waitFor({ state: 'hidden' })
-    assert.ok((await model.innerText()).includes(name))
+    const original = await menu.elementHandle()
+    const option = await findModel(menu, name)
+    if (changes) await choose(() => option.tap(), changes)
+    else await option.tap()
+    await model.filter({ hasText: name }).waitFor()
+    await modelRow.filter({ hasText: name }).waitFor()
+    assert.ok(await original.evaluate(node => node.isConnected && !node.inert), '选择模型后应保留原卡片')
+    assert.equal(await model.getAttribute('aria-expanded'), 'true')
+    assert.equal(submissions, expected.length)
   }
   await model.tap()
   await search('Fixed', { model: 'fixed', effort: 'high', serviceTier: 'default' })
   assert.equal(await fastSwitch.count(), 0)
-  await model.tap()
+  await search('Fixed')
   await menu.getByText('high', { exact: true }).waitFor()
   assert.equal(await slider.count(), 0)
   // 同一档位在另一个模型上封顶时，标题、常驻栏和轨道应与 Ultra 一致。
   for (const effort of ['xhigh', 'max']) {
     const target = 'top-' + effort
     await search('Top ' + effort, { model: target, effort: 'high' })
-    await model.tap()
     await checkLevel('high')
     await adjust(() => slider.press('End'), { model: target, effort })
     assert.deepEqual(await checkEffects(effort, true), enhanced)
   }
   await search('Plain', { model: 'plain' })
-  await model.tap()
-  await menu.waitFor()
   assert.equal(await slider.count() + await reset.count(), 0)
   assert.doesNotMatch(await model.innerText(), /high|max/i)
   await search('Multi', { model: 'multi' })
+  await model.tap()
+  await menu.waitFor({ state: 'hidden' })
   await picker.locator(modelButton).first().tap()
   await choose(() => page.getByText('Ultra Fast', { exact: true }).tap(), { serviceTier: 'ultrafast' })
   await picker.getByText('Ultra Fast', { exact: true }).waitFor()
