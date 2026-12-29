@@ -13,7 +13,8 @@ const fast = { id: 'priority', name: 'Fast', description: 'faster' }
 // DSH 的原生模型列表在超过四个选项时提供搜索。
 const models = [
   { model: 'gpt-test', displayName: 'Test Model', isDefault: true, defaultReasoningEffort: 'medium',
-    supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'].map(reasoningEffort => ({ reasoningEffort })),
+    supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']
+      .map(reasoningEffort => ({ reasoningEffort })),
     serviceTiers: [fast] },
   { model: 'plain', displayName: 'Plain', supportedReasoningEfforts: [] },
   { model: 'fixed', displayName: 'Fixed', defaultReasoningEffort: 'high', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] },
@@ -93,6 +94,22 @@ function availableHeight(page) {
     document.querySelector('[data-conversation-scroll]').getBoundingClientRect().top)
 }
 
+/** 按实际文字范围测量，避免把铺满整行的按钮或文字容器误当成已居中的内容。 */
+function textBounds(label) {
+  return label.evaluate(element => {
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    return range.getBoundingClientRect().toJSON()
+  })
+}
+
+/** 菜单从锚点展开，等本轮有限动画结束后再读取文字或发送绝对触点。 */
+async function settle(element) {
+  await element.evaluate(node => Promise.allSettled(node.getAnimations({ subtree: true })
+    .filter(animation => Number.isFinite(animation.effect.getComputedTiming().endTime))
+    .map(animation => animation.finished)))
+}
+
 /** 工具区展开会把整张输入卡向上推。模型行跟随输入卡，底栏位置保持不动。 */
 async function checkTools(page) {
   const tools = page.locator('[data-dsm-tools] > button').first()
@@ -115,6 +132,19 @@ async function checkTools(page) {
     const [bolt, label, editor, box, submit] = await Promise.all([speed, model, input, review, send].map(el => el.boundingBox()))
     assert.ok([bolt, label, box, submit].every(rect => rect.x >= 0 && rect.x + rect.width <= width && rect.y >= 0))
     assert.ok(bolt.x + bolt.width <= label.x && Math.abs(bolt.y - label.y) < 5 && label.y + label.height <= editor.y)
+    if (!before) {
+      const icon = await speed.locator('svg').boundingBox()
+      const name = await textBounds(model.locator('[data-model-id]'))
+      const gap = name.left - (icon.x + icon.width)
+      assert.ok(gap >= 0 && gap <= 7, JSON.stringify({ gap, icon, name }))
+      // 两个可见控件的相邻边缘也应分别命中各自的按钮。
+      for (const [control, inset] of [[speed, -2], [model, 2]]) {
+        assert.ok(await control.evaluate((button, dx) => {
+          const rect = button.getBoundingClientRect()
+          return button.contains(document.elementFromPoint((dx < 0 ? rect.right : rect.left) + dx, rect.y + rect.height / 2))
+        }, inset))
+      }
+    }
     assert.ok(Math.abs(box.y - submit.y) < 5)
     before ??= box
     assert.ok(Math.abs(box.x - before.x) < 1 && Math.abs(box.y - before.y) < 1, JSON.stringify({ before, box }))
@@ -167,6 +197,7 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
   const fastSwitch = picker.getByRole('switch', { name: 'Fast' })
   const menu = page.locator('[data-model-menu]')
   const slider = menu.getByRole('slider')
+  const modelRow = menu.getByRole('menuitem', { name: /模型/ })
   const reset = menu.locator('[data-codex-effort-reset]')
   const writes = () => web.calls.filter(row => row.method === 'thread/settings/update').map(row => row.params)
   const expected = []
@@ -183,6 +214,32 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
     assert.equal(submissions, expected.length)
     assert.deepEqual(writes(), expected)
   }
+  // 在点击之前监听真实动画，短动画不依赖自动化拿到页面控制权的时机。
+  const phases = await page.evaluateHandle(() => {
+    const seen = new Set()
+    document.addEventListener('animationstart', ({ target }) => {
+      const panel = target.closest('[data-model-menu]')
+      if (!panel || !parseFloat(getComputedStyle(target).animationDuration)) return
+      seen.add(panel.dataset.menuPhase)
+      if (panel.dataset.menuPhase === 'dismiss' && !panel.inert) seen.add('interactive-exit')
+    })
+    return seen
+  })
+  async function openLevel(id) {
+    await model.tap()
+    const level = '[data-codex-effort="' + id + '"]'
+    const title = menu.locator(level)
+    const caption = picker.locator(level)
+    await title.waitFor()
+    await Promise.all([settle(menu), settle(picker)])
+    const panel = await menu.boundingBox()
+    for (const label of [title, modelRow.locator('[data-model-id]')]) {
+      const text = await textBounds(label)
+      const dx = text.x + text.width / 2 - (panel.x + panel.width / 2)
+      assert.ok(text.width > 0 && Math.abs(dx) <= 1, JSON.stringify({ id, dx, panel, text }))
+    }
+    return Promise.all([title, caption].map(label => label.evaluate(node => getComputedStyle(node).color)))
+  }
   await choose(() => fastSwitch.tap(), { serviceTier: 'priority' })
   await picker.locator('[role="switch"][aria-checked="true"]').waitFor()
   await model.tap()
@@ -193,38 +250,63 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
   assert.equal(await slider.inputValue(), '1')
   const track = await slider.boundingBox()
   await choose(() => slider.tap({ position: { x: 5, y: track.height / 2 } }), { model: 'gpt-test', effort: 'low' })
-  await model.tap()
+  await openLevel('low')
+  // 连续触摸关闭再打开。新一轮入场结束后，旧的退出定时器不能把可交互的面板卸载。
+  const trigger = await model.boundingBox()
+  for (let i = 0; i < 2; i++) await page.touchscreen.tap(trigger.x + trigger.width / 2, trigger.y + trigger.height / 2)
+  await settle(menu)
   assert.equal(await slider.inputValue(), '0')
 
   // 用真实触屏序列跨越多个档位，同时装载侧栏手势插件，手指松开前不应写任何设置。
   const cdp = await page.context().newCDPSession(page)
   const { x, y, width, height } = await slider.boundingBox()
+  const thumb = menu.locator('[data-codex-effort-thumb]')
+  const startX = (await thumb.boundingBox()).x
   const touch = (type, fraction) => cdp.send('Input.dispatchTouchEvent', {
     type, touchPoints: fraction == null ? [] : [{ x: x + width * fraction, y: y + height / 2 }],
   })
   for (const cancel of [true, false]) {
     await touch('touchStart', 0.04)
-    await touch('touchMove', 0.65)
-    await touch('touchMove', 0.96)
+    await touch('touchMove', 0.25)
+    await touch('touchMove', 0.5)
     assert.equal(await slider.inputValue(), '3')
     assert.match(await menu.innerText(), /xhigh/i)
+    await settle(menu)
+    const marker = await thumb.boundingBox()
+    assert.ok(Math.abs(marker.x + marker.width / 2 - (x + width / 2)) < 2)
+    assert.ok((await menu.locator('[data-codex-effort-fill]').boundingBox()).width > width / 3)
+    assert.equal(await picker.locator('[data-codex-effort]').getAttribute('data-codex-effort'), 'low')
     assert.equal(submissions, expected.length)
     if (cancel) {
       await touch('touchCancel')
       assert.equal(await slider.inputValue(), '0')
       assert.doesNotMatch(await menu.innerText(), /xhigh/i)
+      await settle(menu)
+      assert.ok(Math.abs((await thumb.boundingBox()).x - startX) < 1)
     } else {
       await choose(() => touch('touchEnd'), { model: 'gpt-test', effort: 'xhigh' })
     }
   }
   assert.equal(await page.locator('[data-shortcut-modal="sidebar"]:visible').count(), 0)
-  await model.tap()
+  const [ordinary, caption] = await openLevel('xhigh')
+  await choose(() => slider.tap({ position: { x: width * 0.8, y: height / 2 } }), { model: 'gpt-test', effort: 'ultra' })
+  const [ultra, ultraCaption] = await openLevel('ultra')
+  assert.equal(ultra, ultraCaption)
+  assert.deepEqual(await phases.evaluate(seen => [...seen].sort()), ['dismiss', 'enter'])
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await phases.evaluate(seen => seen.clear())
+  await choose(() => slider.press('ArrowRight'), { model: 'gpt-test', effort: 'persistent' })
+  const [persistent, persistentCaption] = await openLevel('persistent')
+  assert.equal(persistent, persistentCaption)
+  assert.equal(new Set([ordinary, caption, ultra, persistent]).size, 4)
   await choose(() => reset.tap(), { model: 'gpt-test', effort: 'medium' })
+  assert.deepEqual(await phases.evaluate(seen => [...seen]), [])
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   assert.equal(await fastSwitch.getAttribute('aria-checked'), 'true')
   assert.match(await model.innerText(), /medium/i)
 
   async function search(name, changes) {
-    await menu.getByRole('menuitem').filter({ hasText: '模型' }).tap()
+    await modelRow.tap()
     // 切换子页后菜单会按新内容高度重新定位。等搜索框稳定可点，再检查可视范围。
     const input = menu.getByRole('searchbox')
     await input.tap()
