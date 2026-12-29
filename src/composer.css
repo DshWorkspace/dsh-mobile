@@ -12,7 +12,7 @@
   [data-input-scroll] + div > div:not([hidden]):has(> [data-slot="conversation.input.left"]),
   [data-input-scroll] + div > div:has(> div:not([hidden]) > [data-slot="conversation.input.right"]),
   div:not([hidden]):has(> [data-slot="conversation.input.right"]),
-  [data-slot="conversation.input.model"] > div:has(> :first-child + div > button[aria-haspopup="menu"])
+  [data-input-scroll] + div [data-slot="conversation.input.model"] > div:has(> :first-child + div > button[aria-haspopup="menu"])
 ),
 [data-dsm-tools] {
   display: contents;
@@ -24,13 +24,13 @@
   gap: 6px;
   max-width: 100%;
 }
-[data-composer-card]:has([data-dsm-tools]) [data-slot="conversation.input.model"] {
+/* 输入卡顶部也能挂载同一模型 Slot。只有底栏需要压缩文字和收起旧版 Codex 的速度按钮。 */
+[data-composer-card]:has([data-dsm-tools]) > [data-input-scroll] + div [data-slot="conversation.input.model"] {
   --dsh-composer-model-text-display: none;
   --dsh-composer-model-icon-display: block;
 }
 
-/* 右侧只常驻 Review 和模型。Codex 的速度按钮与原生模型选择器共用同一个 Slot。 */
-[data-composer-card]:has([data-dsm-tools="false"]) :is(
+[data-composer-card]:has([data-dsm-tools="false"]) > [data-input-scroll] + div :is(
   div:has(> [data-slot="conversation.input.permission"]),
   [data-slot="conversation.input.left"] > [data-plugin]:not([data-plugin="dsh-mobile"]),
   [data-slot="conversation.input.right"] > [data-slot-item]:not(:has(.review-composer-btn)),
@@ -45,7 +45,7 @@
   order: -1;
   padding: 0 0 4px;
 }
-[data-composer-card]:has([data-dsm-tools="true"]) :is(
+[data-composer-card]:has([data-dsm-tools="true"]) > [data-input-scroll] + div :is(
   div:has(> [data-slot="conversation.input.permission"]),
   [data-slot="conversation.input.left"] > [data-plugin]:not([data-plugin="dsh-mobile"]) > *,
   [data-slot="conversation.input.right"] > [data-slot-item]:not(:has(.review-composer-btn)) > *,

@@ -9,6 +9,19 @@ import pkg from '../package.json' with { type: 'json' }
 
 const id = '019c9be0-8500-7447-a6a0-807b09af8ac5'
 const suggestion = '我想继续检查移动端的聊天体验，尤其是长文字输入预测、工作目录和速度开关能不能在同一个页面里正常使用。'
+const fast = { id: 'priority', name: 'Fast', description: 'faster' }
+// DSH 的原生模型列表在超过四个选项时提供搜索。
+const models = [
+  { model: 'gpt-test', displayName: 'Test Model', isDefault: true, defaultReasoningEffort: 'medium',
+    supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'].map(reasoningEffort => ({ reasoningEffort })),
+    serviceTiers: [fast] },
+  { model: 'plain', displayName: 'Plain', supportedReasoningEfforts: [] },
+  { model: 'fixed', displayName: 'Fixed', defaultReasoningEffort: 'high', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] },
+  { model: 'multi', displayName: 'Multi', serviceTiers: [fast, { id: 'ultrafast', name: 'Ultra Fast' }] },
+  { model: 'long', displayName: 'Long Model Name for Compact Mobile Screens' },
+]
+const mobileModel = '[data-codex-mobile-model]'
+const modelButton = '[data-slot="conversation.input.model"] button[aria-haspopup="menu"]'
 
 /** 使用现有 Codex RPC 和 Orchestrator 离线夹具，完整装配 DSH 插件，避免读取个人会话。 */
 async function start(t) {
@@ -18,22 +31,26 @@ async function start(t) {
     { type: 'userMessage', id: 'u', content: [{ type: 'text', text: '检查移动端排版' }] },
     { type: 'agentMessage', id: 'a', text: '移动端会话验证。' },
   ] }
-  const thread = { id, cwd, projectId: 'proj', model: 'gpt-test', name: '移动端适配验证', preview: 'Layout',
+  const thread = { id, cwd, projectId: 'proj', model: 'gpt-test', reasoningEffort: 'medium', name: '移动端适配验证', preview: 'Layout',
     modelProvider: 'openai', source: 'cli', status: { type: 'idle' }, createdAt: now, updatedAt: now, turns: [turn] }
-  const model = { id: thread.model, model: thread.model, displayName: 'Test Model', isDefault: true,
-    defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'default' }],
-    serviceTiers: [{ id: 'fast', name: 'Fast', description: 'faster' }] }
-  const { socketPath } = await nativeRpc(t, async (method, params) => {
+  // Codex 的 thread/read 没有速度，只有 resume 返回完整设置。
+  let serviceTier = 'default'
+  const { socketPath, calls } = await nativeRpc(t, async (method, params) => {
     switch (method) {
       case 'project/list': return { data: [{ id: 'proj', name: 'Mobile Test', roots: [{ path: cwd }] }] }
       case 'thread/loaded/list': return { data: [id] }
-      case 'thread/list': return { data: params.archived ? [] : [thread] }
-      case 'thread/read':
-      case 'thread/resume': return { thread, model: model.model, reasoningEffort: 'medium', modelProvider: 'openai', cwd }
+      case 'thread/list': return { data: params.archived || params.parentThreadId ? [] : [thread] }
+      case 'thread/read': return { thread }
+      case 'thread/resume': return { thread, model: thread.model, reasoningEffort: thread.reasoningEffort, serviceTier, modelProvider: 'openai', cwd }
+      case 'thread/settings/update':
+        if (params.model) thread.model = params.model
+        if (params.effort) thread.reasoningEffort = params.effort
+        if (params.serviceTier) serviceTier = params.serviceTier
+        return {}
       case 'thread/turns/list': return { data: [turn] }
       case 'modelProvider/list': return { data: [{ id: 'openai', name: 'OpenAI' }] }
-      case 'model/list': return { data: [model] }
-      case 'config/read': return { config: { model: model.model }, origins: {} }
+      case 'model/list': return { data: models }
+      case 'config/read': return { config: { model: 'gpt-test' }, origins: {} }
       case 'account/read': return { account: null, requiresOpenaiAuth: false }
       default: return { data: [], items: [], requests: [], queue: [], nextCursor: null }
     }
@@ -50,12 +67,12 @@ async function start(t) {
   await writeFile(join(agents, 'web-predictions.json'), JSON.stringify({
     predictions: { [id]: { turnId: turn.id, text: suggestion, updatedAt: Date.now() } },
   }))
-  return web
+  return { ...web, calls }
 }
 
 async function skin(web, mobile) {
   const context = await web.context.browser().newContext({
-    viewport: { width: 360, height: 745 }, hasTouch: true, isMobile: true, locale: 'zh-CN',
+    viewport: { width: 360, height: 745 }, hasTouch: mobile, isMobile: mobile, locale: 'zh-CN',
     ...(mobile && { userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36' }),
     storageState: await web.context.storageState(),
   })
@@ -67,7 +84,7 @@ async function skin(web, mobile) {
   const next = page.getByRole('button', { name: /^(Continue|继续)$/ })
   if (await next.count()) await next.click()
   await page.getByText(suggestion, { exact: false }).first().waitFor()
-  await page.locator('[data-slot="conversation.input.model"] button[aria-haspopup="menu"]').last().waitFor()
+  await page.locator(modelButton).last().waitFor()
   return page
 }
 
@@ -76,33 +93,46 @@ function availableHeight(page) {
     document.querySelector('[data-conversation-scroll]').getBoundingClientRect().top)
 }
 
-test('Codex 输入预测、速度、终端及 Review 保留原交互', { timeout: 120000 }, async t => {
+/** 工具区展开会把整张输入卡向上推。模型行跟随输入卡，底栏位置保持不动。 */
+async function checkTools(page) {
+  const tools = page.locator('[data-dsm-tools] > button').first()
+  const picker = page.locator(mobileModel)
+  const speed = picker.getByRole('switch', { name: 'Fast' })
+  const model = picker.locator(modelButton)
+  const review = page.locator('.review-composer-btn')
+  const send = page.getByRole('button', { name: '发送消息', exact: true }).first()
+  const input = page.locator('[data-input-scroll]').first()
+  const { width } = page.viewportSize()
+  let before
+  for (const expanded of [false, true, false]) {
+    if (before) await tools.tap()
+    await page.locator('[data-dsm-terminal]').waitFor({ state: expanded ? 'visible' : 'hidden' })
+    if (expanded) await page.getByText('工作目录', { exact: true }).first().waitFor()
+    await speed.waitFor()
+    assert.equal(await page.locator(modelButton).count(), 1)
+    assert.equal(await page.getByRole('switch', { name: 'Fast' }).count(), 1)
+    assert.match(await model.innerText(), /Test Model/)
+    const [bolt, label, editor, box, submit] = await Promise.all([speed, model, input, review, send].map(el => el.boundingBox()))
+    assert.ok([bolt, label, box, submit].every(rect => rect.x >= 0 && rect.x + rect.width <= width && rect.y >= 0))
+    assert.ok(bolt.x + bolt.width <= label.x && Math.abs(bolt.y - label.y) < 5 && label.y + label.height <= editor.y)
+    assert.ok(Math.abs(box.y - submit.y) < 5)
+    before ??= box
+    assert.ok(Math.abs(box.x - before.x) < 1 && Math.abs(box.y - before.y) < 1, JSON.stringify({ before, box }))
+  }
+}
+
+test('Codex 模型行独立于输入工具，预测、终端及 Review 保留原交互', { timeout: 120000 }, async t => {
   const web = await start(t)
   const baseline = await skin(web, false)
+  assert.equal(await baseline.locator(`${mobileModel}, [data-dsm-tools]`).count(), 0)
+  await baseline.locator('[data-input-scroll] + div').getByRole('switch', { name: 'Fast' }).waitFor()
   const initial = await availableHeight(baseline)
   const page = await skin(web, true)
+  await page.locator(mobileModel).waitFor()
   const compact = await availableHeight(page)
   t.diagnostic(`360 × 745 会话可见高度：${initial}px → ${compact}px`)
   assert.ok(compact > initial)
-  const tools = page.locator('[data-dsm-tools] > button').first()
-  const speed = page.getByRole('switch', { name: 'Fast' })
-  const review = page.locator('.review-composer-btn')
-  async function checkReviewPosition() {
-    await speed.waitFor({ state: 'hidden' })
-    const before = await review.boundingBox()
-    await tools.click()
-    await speed.waitFor()
-    await page.locator('[data-dsm-terminal]').waitFor()
-    await page.getByText('工作目录', { exact: true }).first().waitFor()
-    const expanded = await review.boundingBox()
-    await tools.click()
-    await speed.waitFor({ state: 'hidden' })
-    const collapsed = await review.boundingBox()
-    for (const box of [expanded, collapsed]) {
-      assert.ok(Math.abs(box.x - before.x) < 1 && Math.abs(box.y - before.y) < 1, JSON.stringify({ before, box }))
-    }
-  }
-  await checkReviewPosition()
+  await checkTools(page)
   const editor = page.locator('[data-composer-input]').first()
   await editor.click()
   await page.keyboard.press('Space')
@@ -113,15 +143,119 @@ test('Codex 输入预测、速度、终端及 Review 保留原交互', { timeout
   assert.equal(await editor.innerText(), draft)
   // 最窄的测试视口也要容得下更长的「带草稿 Review」和发送按钮。
   await page.setViewportSize({ width: 320, height: 745 })
-  await checkReviewPosition()
-  const send = page.getByRole('button', { name: '发送消息', exact: true }).first()
-  assert.ok(Math.abs((await review.boundingBox()).y - (await send.boundingBox()).y) < 5)
-  await review.click()
+  await checkTools(page)
+  await page.setViewportSize({ width: 768, height: 745 })
+  await page.locator(mobileModel).waitFor({ state: 'detached' })
+  await page.locator('[data-input-scroll] + div').getByRole('switch', { name: 'Fast' }).waitFor()
+  await page.setViewportSize({ width: 430, height: 745 })
+  await checkTools(page)
+  await page.locator('.review-composer-btn').click()
   const modal = page.getByRole('dialog', { name: '独立 Review' })
   assert.equal(await modal.getByLabel('补充要求', { exact: true }).inputValue(), draft)
   await modal.getByRole('button', { name: '关闭' }).click()
   await page.locator('[data-dsm-header] button').last().click()
   await page.locator('header').getByText('Review', { exact: true }).first().waitFor()
+  assert.deepEqual(web.errors, [])
+})
+
+test('手机模型栏可直接切速、拖动和重置强度、搜索切换模型', { timeout: 120000 }, async t => {
+  const web = await start(t)
+  const page = await skin(web, true)
+  await page.setViewportSize({ width: 360, height: 456 })
+  const picker = page.locator(mobileModel)
+  const model = picker.locator(modelButton).last()
+  const fastSwitch = picker.getByRole('switch', { name: 'Fast' })
+  const menu = page.locator('[data-model-menu]')
+  const slider = menu.getByRole('slider')
+  const reset = menu.locator('[data-codex-effort-reset]')
+  const writes = () => web.calls.filter(row => row.method === 'thread/settings/update').map(row => row.params)
+  const expected = []
+  // 同时核对浏览器提交数和 Codex 写入。重复请求可能被 Host 去重。
+  let submissions = 0
+  page.on('request', request => {
+    if (request.url().endsWith('/api/codex/thread-action') && request.postDataJSON().action === 'model') submissions++
+  })
+  async function choose(action, changes) {
+    const [response] = await Promise.all([page.waitForResponse('**/api/codex/thread-action'), action()])
+    assert.equal(response.status(), 200, await response.text())
+    await menu.waitFor({ state: 'hidden' })
+    expected.push({ threadId: id, ...changes })
+    assert.equal(submissions, expected.length)
+    assert.deepEqual(writes(), expected)
+  }
+  await choose(() => fastSwitch.tap(), { serviceTier: 'priority' })
+  await picker.locator('[role="switch"][aria-checked="true"]').waitFor()
+  await model.tap()
+  await choose(() => menu.getByRole('switch', { name: 'Fast' }).tap(), { serviceTier: 'default' })
+  await picker.locator('[role="switch"][aria-checked="false"]').waitFor()
+  await choose(() => fastSwitch.tap(), { serviceTier: 'priority' })
+  await model.tap()
+  assert.equal(await slider.inputValue(), '1')
+  const track = await slider.boundingBox()
+  await choose(() => slider.tap({ position: { x: 5, y: track.height / 2 } }), { model: 'gpt-test', effort: 'low' })
+  await model.tap()
+  assert.equal(await slider.inputValue(), '0')
+
+  // 用真实触屏序列跨越多个档位，同时装载侧栏手势插件，手指松开前不应写任何设置。
+  const cdp = await page.context().newCDPSession(page)
+  const { x, y, width, height } = await slider.boundingBox()
+  const touch = (type, fraction) => cdp.send('Input.dispatchTouchEvent', {
+    type, touchPoints: fraction == null ? [] : [{ x: x + width * fraction, y: y + height / 2 }],
+  })
+  for (const cancel of [true, false]) {
+    await touch('touchStart', 0.04)
+    await touch('touchMove', 0.65)
+    await touch('touchMove', 0.96)
+    assert.equal(await slider.inputValue(), '3')
+    assert.match(await menu.innerText(), /xhigh/i)
+    assert.equal(submissions, expected.length)
+    if (cancel) {
+      await touch('touchCancel')
+      assert.equal(await slider.inputValue(), '0')
+      assert.doesNotMatch(await menu.innerText(), /xhigh/i)
+    } else {
+      await choose(() => touch('touchEnd'), { model: 'gpt-test', effort: 'xhigh' })
+    }
+  }
+  assert.equal(await page.locator('[data-shortcut-modal="sidebar"]:visible').count(), 0)
+  await model.tap()
+  await choose(() => reset.tap(), { model: 'gpt-test', effort: 'medium' })
+  assert.equal(await fastSwitch.getAttribute('aria-checked'), 'true')
+  assert.match(await model.innerText(), /medium/i)
+
+  async function search(name, changes) {
+    await menu.getByRole('menuitem').filter({ hasText: '模型' }).tap()
+    // 切换子页后菜单会按新内容高度重新定位。等搜索框稳定可点，再检查可视范围。
+    const input = menu.getByRole('searchbox')
+    await input.tap()
+    const panel = await menu.boundingBox()
+    assert.ok(panel.y >= 0 && panel.y + panel.height <= page.viewportSize().height, JSON.stringify(panel))
+    await input.fill(name)
+    const option = menu.getByRole('menuitemradio')
+    await choose(() => option.tap(), changes)
+    assert.ok((await model.innerText()).includes(name))
+  }
+  await model.tap()
+  await search('Fixed', { model: 'fixed', effort: 'high', serviceTier: 'default' })
+  assert.equal(await fastSwitch.count(), 0)
+  await model.tap()
+  await menu.getByText('high', { exact: true }).waitFor()
+  assert.equal(await slider.count(), 0)
+  await search('Plain', { model: 'plain' })
+  await model.tap()
+  await menu.waitFor()
+  assert.equal(await slider.count() + await reset.count(), 0)
+  assert.doesNotMatch(await model.innerText(), /high/i)
+  await search('Multi', { model: 'multi' })
+  await picker.locator(modelButton).first().tap()
+  await choose(() => page.getByText('Ultra Fast', { exact: true }).tap(), { serviceTier: 'ultrafast' })
+  await picker.getByText('Ultra Fast', { exact: true }).waitFor()
+  await page.setViewportSize({ width: 320, height: 300 })
+  await model.tap()
+  await search('Long', { model: 'long', serviceTier: 'default' })
+  const label = await model.boundingBox()
+  assert.ok(label.x >= 0 && label.x + label.width <= 320)
+  assert.equal(web.calls.some(row => ['turn/start', 'thread/queue/add'].includes(row.method)), false)
   assert.deepEqual(web.errors, [])
 })
 
