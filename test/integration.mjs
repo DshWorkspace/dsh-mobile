@@ -110,6 +110,38 @@ async function settle(element) {
     .map(animation => animation.finished)))
 }
 
+/** 只记录填色区实际绘制的星点，避免把背景渐变或手柄光点当成轨道动画。 */
+function particleMotion(menu, duration = 600) {
+  return menu.locator('[data-codex-effort-fill] canvas').evaluate(async (canvas, duration) => {
+    const ctx = canvas.getContext('2d')
+    const { arc } = ctx
+    const frames = []
+    const start = await new Promise(requestAnimationFrame)
+    ctx.arc = (x, y, ...args) => {
+      const time = document.timeline.currentTime
+      if (frames.at(-1)?.time !== time) frames.push({ time, dots: [] })
+      frames.at(-1).dots.push({ x, y })
+      arc.call(ctx, x, y, ...args)
+    }
+    try {
+      let now
+      do { now = await new Promise(requestAnimationFrame) } while (now - start < duration)
+    } finally {
+      ctx.arc = arc
+    }
+    // 前半段留给切档和变速过渡。扣除首尾循环，按每秒经过的轨道宽、高计算速度。
+    const first = frames.find(frame => frame.time - start >= duration / 2)
+    const last = frames.at(-1)
+    if (!first || first === last) return []
+    const seconds = (last.time - first.time) / 1000
+    const { width, height } = canvas.getBoundingClientRect()
+    return first.dots.map(({ x, y }, i) => {
+      const dx = (x - last.dots[i].x) / width
+      return { left: (dx - Math.round(dx)) / seconds, down: (last.dots[i].y - y) / height / seconds }
+    })
+  }, duration)
+}
+
 /** 工具区展开会把整张输入卡向上推。模型行跟随输入卡，底栏位置保持不动。 */
 async function checkTools(page) {
   const tools = page.locator('[data-dsm-tools] > button').first()
@@ -407,25 +439,12 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
   await model.tap()
   // 连续切换卡片里的 Fast，再直接操作滑杆，不借助输入栏重新打开卡片。
   const cardSwitch = menu.getByRole('switch', { name: 'Fast' })
-  const flowing = () => menu.locator('[data-codex-effort-fill]').evaluate(fill => fill.getAnimations({ subtree: true })
-    .some(animation => animation.playState === 'running' && animation.effect.getTiming().iterations === Infinity))
-  // 渐变本身也在动。跟踪星点层的实际位置，扣除纹理首尾循环，排除原地打转。
-  const particleSpeed = () => menu.locator('[data-codex-effort-fill]').evaluate(async fill => {
-    const stream = fill.firstElementChild.firstElementChild
-    const width = fill.getBoundingClientRect().width
-    const start = await new Promise(requestAnimationFrame)
-    let x = stream.getBoundingClientRect().left
-    let distance = 0
-    let now
-    do {
-      now = await new Promise(requestAnimationFrame)
-      const next = stream.getBoundingClientRect().left
-      const dx = (x - next) / width
-      distance += dx - Math.round(dx)
-      x = next
-    } while (now - start < 400)
-    return 1000 * distance / (now - start)
-  })
+  const flowing = async () => (await particleMotion(menu, 180)).some(dot => dot.left || dot.down)
+  async function particleSpeed() {
+    const dots = await particleMotion(menu)
+    assert.ok(dots.length > 1 && dots.every(dot => dot.left > 0 && Math.abs(dot.down) < .01), '每颗星点都应水平左移')
+    return dots.reduce((sum, dot) => sum + dot.left, 0) / dots.length
+  }
   for (const enabled of [false, true]) {
     await adjust(() => cardSwitch.tap(), { serviceTier: enabled ? 'priority' : 'default' })
     await picker.locator(`[role="switch"][aria-checked="${enabled}"]`).waitFor()
@@ -522,6 +541,13 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
   }
   const normal = await particleSpeed()
   assert.ok(normal > .13 && normal < .17, `普通速度下星点应向左漂移，实测每秒 ${normal} 个轨道宽`)
+  await adjust(() => slider.press('ArrowRight'), { model: 'gpt-test', effort: 'persistent' })
+  await checkLevel('persistent')
+  const orbit = (await particleMotion(menu)).filter(point => Math.abs(point.down) > .05)
+  assert.ok(orbit.some(point => point.left > .05) && orbit.some(point => point.left < -.05),
+    'Persistent 星点应同时上下移动并沿轨道双向穿行')
+  await adjust(() => slider.press('ArrowLeft'), { model: 'gpt-test', effort: 'ultra' })
+  await checkLevel('ultra')
   await adjust(() => cardSwitch.tap(), { serviceTier: 'priority' })
   await picker.locator('[role="switch"][aria-checked="true"]').waitFor()
   const accelerated = await particleSpeed()
@@ -532,6 +558,7 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
   await adjust(() => slider.press('ArrowRight'), { model: 'gpt-test', effort: 'persistent' })
   const [persistent, persistentCaption] = await checkLevel('persistent')
   assert.equal(await flowing(), false)
+  assert.equal(await slider.evaluate(node => node.getAnimations({ subtree: true }).length), 0)
   assert.equal(persistent, persistentCaption)
   assert.equal(new Set([ordinary, caption, enhanced.title, persistent]).size, 4)
   await adjust(() => reset.tap(), { model: 'gpt-test', effort: 'medium' })
