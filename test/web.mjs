@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { openHost } from './host.mjs'
+import { requestBack } from './back.mjs'
 
 const phone = { hasTouch: true, isMobile: true, userAgent:
   'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36' }
@@ -73,6 +74,12 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
   // 候选菜单先处理 Enter。用隔离工作区中的文件确认真正选中了引用。
   await writeFile(join(host.home, 'mobile-reference.txt'), '')
   await editor.click()
+  await page.keyboard.insertText('@mobile-ref')
+  await page.locator('[data-trigger-menu]').waitFor()
+  assert.equal(await requestBack(page), true)
+  await page.locator('[data-trigger-menu]').waitFor({ state: 'hidden' })
+  assert.equal(await editor.innerText(), '@mobile-ref')
+  await editor.press('Control+a')
   await page.keyboard.insertText('@mobile-reference')
   await page.locator('[data-trigger-menu]').getByText('mobile-reference.txt', { exact: true }).first().waitFor()
   await editor.press('Enter')
@@ -88,6 +95,19 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
   await button('Stop generating').waitFor()
   await page.locator('[data-dsm-header]').waitFor()
   await page.locator('[data-conversation-scroll]').getByText('检查连接 第二行', { exact: true }).first().waitFor()
+  // 无弹层的返回必须交还客户端。连续两次 Escape 会误停正在生成的消息。
+  await editor.click()
+  const escapeCount = await page.evaluateHandle(() => {
+    let count = 0
+    const record = event => { if (event.key === 'Escape') count++ }
+    window.addEventListener('keydown', record, true)
+    return () => { window.removeEventListener('keydown', record, true); return count }
+  })
+  assert.equal(await requestBack(page), false)
+  assert.equal(await requestBack(page), false)
+  assert.equal(await escapeCount.evaluate(read => read()), 0)
+  await escapeCount.dispose()
+  await button('Stop generating').waitFor()
   await settle(page)
   await editor.click()
   await page.keyboard.insertText('排队前')
@@ -121,7 +141,8 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
   await button('More actions').waitFor()
   const title = page.locator('header nav').first()
   assert.ok((await button('More actions').boundingBox()).y > (await title.boundingBox()).y)
-  await button('Session actions').click()
+  assert.equal(await requestBack(page), true)
+  await button('More actions').waitFor({ state: 'hidden' })
   await page.locator('[data-dsm-header] button').first().click()
   await page.getByRole('tab', { name: 'Trajectory' }).click()
   await page.getByRole('button', { name: /Switch view · Trajectory/ }).click()
@@ -149,7 +170,8 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
   await tools.click()
   await page.locator('[data-slot="conversation.input.model"] button').first().click()
   await page.locator('[data-model-menu]').waitFor()
-  await page.keyboard.press('Escape')
+  assert.equal(await requestBack(page), true)
+  await page.locator('[data-model-menu]').waitFor({ state: 'hidden' })
   await editor.click()
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Input.imeSetComposition', { text: '草稿', selectionStart: 2, selectionEnd: 2 })
@@ -186,6 +208,33 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
   await drawer.waitFor()
   const footer = await drawer.getByRole('button', { name: 'Account menu' }).boundingBox()
   assert.ok(footer.y > 650)
-  await drawer.locator('[data-sidebar-toggle]').click()
+  await drawer.getByRole('button', { name: 'Account menu' }).click()
+  const settings = page.getByRole('menuitem', { name: 'Settings', exact: true })
+  await settings.waitFor()
+  assert.equal(await requestBack(page), true)
+  await settings.waitFor({ state: 'hidden' })
+  assert.ok(await drawer.isVisible())
+  assert.equal(await requestBack(page), true)
+  await drawer.waitFor({ state: 'hidden' })
+  await tools.click()
+  assert.equal(await requestBack(page), true)
+  await page.locator('[data-dsm-tools="false"]').waitFor()
+  assert.equal(await requestBack(page), false)
+  // 从另一个窗口切换插件。停用后面对同一个 DSH 抽屉，网页不应继续吞掉系统返回。
+  await desktop.setViewportSize({ width: 1280, height: 800 })
+  await desktop.getByRole('button', { name: 'Plugins', exact: true }).click()
+  const entry = desktop.locator('[data-plugin-package="dsh-mobile"]')
+  await entry.getByRole('button').first().click()
+  const enabled = desktop.getByRole('switch', { name: 'Enable dsh-mobile', exact: true })
+  await enabled.click()
+  await tools.waitFor({ state: 'detached' })
+  await button('Open sidebar').click()
+  await drawer.waitFor()
+  assert.equal(await requestBack(page), false)
+  assert.ok(await drawer.isVisible())
+  await enabled.click()
+  await tools.waitFor()
+  assert.equal(await requestBack(page), true)
+  await drawer.waitFor({ state: 'hidden' })
   assert.deepEqual(errors, [])
 })

@@ -9,6 +9,18 @@ import pkg from '../package.json' with { type: 'json' }
 const bin = process.env.DSH_BIN || 'dsh'
 const runtime = resolve('.runtime')
 
+/** 源码目录用 link，依赖 Host 模块解析的插件用归档安装到 Profile。独立拷贝避免共享硬链接触发热重载。 */
+export function installPlugins(home, profile, extras) {
+  const archive = resolve('artifacts', pkg.name + '-' + pkg.version + '.tgz')
+  const env = { ...process.env, DSH_HOME: home, TMPDIR: home, CI: '1' }
+  for (const path of [archive, ...extras]) {
+    const source = path.endsWith('.tgz') ? resolve(path) : 'link:' + resolve(path)
+    execFileSync(bin, ['plugin', '--profile', profile, 'add', source,
+      path === archive ? '--offline' : '--prefer-offline', '--package-import-method', 'copy',
+      '--store-dir', join(runtime, 'pnpm-store')], { env, cwd: home, timeout: 60000 })
+  }
+}
+
 /** 独立 Profile 只连接本地模拟模型，保留响应直到测试按停止。 */
 export async function openHost(extra = []) {
   await mkdir(runtime, { recursive: true })
@@ -37,11 +49,7 @@ export async function openHost(extra = []) {
       global: { initialized: true, workspaceIds: [id], defaultWorkspaceId: id, archivedSessionIds: [], pinnedSessionIds: [] },
       tables: { workspaces: { [id]: { title: 'Mobile Test', path: home, sessionIds: [], createdAt: now, updatedAt: now } } },
     }))
-    const install = spec => execFileSync(bin, ['plugin', '--profile', 'web', 'add', spec,
-      '--offline', '--store-dir', join(home, 'store')], { env, cwd: home, timeout: 60000 })
-    for (const directory of extra) install('link:' + resolve(directory))
-    const archive = resolve('artifacts', pkg.name + '-' + pkg.version + '.tgz')
-    install(archive)
+    installPlugins(home, 'web', extra)
     host = spawn(bin, ['web', '--no-open', '--host', '127.0.0.1', '--port', '0'],
       { env, cwd: home, stdio: ['ignore', 'pipe', 'inherit'] })
     exited = once(host, 'close')

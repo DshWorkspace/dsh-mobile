@@ -1,5 +1,6 @@
 import { Header } from './header.jsx'
 import { Tools } from './tools.jsx'
+import { installBack } from './back.js'
 import header from './header.css'
 import composer from './composer.css'
 
@@ -31,8 +32,8 @@ export function apply(ctx) {
   }
   mount(ctx, 'conversation.session.header.utilities', Header)
   ctx.inject(['sessions', 'conversation'], scope => {
-    mount(scope, 'conversation.input.left', Tools, id => ({
-      input: scope.conversation.input.for(scope.sessions.scope(id)),
-    }))
+    const inputFor = id => scope.conversation.input.for(scope.sessions.scope(id))
+    scope.effect(() => installBack(inputFor))
+    mount(scope, 'conversation.input.left', Tools, id => ({ input: inputFor(id) }))
   })
 }

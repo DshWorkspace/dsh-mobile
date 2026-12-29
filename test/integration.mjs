@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { writeFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import test from 'node:test'
 import { nativeRpc } from '../../DSH_ChatGPT/test/support/codex-rpc.mjs'
 import { openWeb } from '../../dsh-orchestrator/test/fixture.mjs'
-import pkg from '../package.json' with { type: 'json' }
+import { requestBack } from './back.mjs'
+import terminal from '../../dsh-global-terminal/package.json' with { type: 'json' }
+import { installPlugins } from './host.mjs'
 
 const id = '019c9be0-8500-7447-a6a0-807b09af8ac5'
 const suggestion = '我想继续检查移动端的聊天体验，尤其是长文字输入预测、工作目录和速度开关能不能在同一个页面里正常使用。'
@@ -64,11 +65,9 @@ async function start(t) {
   const web = await openWeb(true)
   t.after(() => web.close())
   const { home, agents } = web
-  for (const spec of [resolve('artifacts', pkg.name + '-' + pkg.version + '.tgz'),
-    'link:' + resolve('../dsh-global-terminal'), 'link:' + resolve('../dsh-mobile-gesture')]) {
-    execFileSync(process.env.DSH_BIN || 'dsh', ['plugin', '--profile', 'review', 'add', spec,
-      '--offline', '--store-dir', join(home, 'store')], { cwd: home, env: { ...process.env, DSH_HOME: home, TMPDIR: home } })
-  }
+  installPlugins(home, 'review', [
+    `../dsh-global-terminal/artifacts/${terminal.name}-${terminal.version}.tgz`, '../dsh-mobile-gesture',
+  ])
   await writeFile(join(agents, 'web-predictions.json'), JSON.stringify({
     predictions: { [id]: { turnId: turn.id, text: suggestion, updatedAt: Date.now() } },
   }))
@@ -218,7 +217,9 @@ test('Codex 模型行独立于输入工具，预测、终端及 Review 保留原
   await page.locator('.review-composer-btn').click()
   const modal = page.getByRole('dialog', { name: '独立 Review' })
   assert.equal(await modal.getByLabel('补充要求', { exact: true }).inputValue(), draft)
-  await modal.getByRole('button', { name: '关闭' }).click()
+  assert.equal(await requestBack(page), true)
+  await modal.waitFor({ state: 'hidden' })
+  assert.equal(await editor.innerText(), draft)
   await page.locator('[data-dsm-header] button').last().click()
   await page.locator('header').getByText('Review', { exact: true }).first().waitFor()
   assert.deepEqual(web.errors, [])
@@ -263,7 +264,8 @@ test('选择器样式按设备保存，桌面沿用底栏，手机可切回原�
   assert.equal(await draft.innerText(), '切换样式时保留')
   const mobile = await settings(phone)
   await mobile('模型选择器样式', '默认')
-  await phone.keyboard.press('Escape')
+  assert.equal(await requestBack(phone), true)
+  await phone.getByText('模型选择器样式', { exact: true }).waitFor({ state: 'hidden' })
   await mobilePicker.waitFor({ state: 'detached' })
   await phone.locator('[data-input-scroll] + div').locator(modelButton).waitFor()
   assert.deepEqual(await web.api('codex/model-picker-style'), {
@@ -639,7 +641,7 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
   assert.equal(new Set([ordinary, caption, enhanced.title, persistent]).size, 4)
   await adjust(() => reset.tap(), { model: 'gpt-test', effort: 'medium' })
   await checkLevel('medium')
-  await page.keyboard.press('Escape')
+  assert.equal(await requestBack(page), true)
   await menu.waitFor({ state: 'hidden' })
   assert.deepEqual(await phases.evaluate(seen => [...seen]), [])
   await page.emulateMedia({ reducedMotion: 'no-preference' })
