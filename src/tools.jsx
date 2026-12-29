@@ -27,10 +27,32 @@ function Terminal({ anchor, label, onOpen }) {
     onClick={() => { entry.button.click(); onOpen() }}>{label} {entry.count}</Button>
 }
 
+/** 诊断按钮的轨道在会话外。只把主输入区的上沿传给浮层，原生拖动仍按轨道长度计算。 */
+function reserveComposer(anchor) {
+  const seat = anchor.closest('[data-composer-seat]')
+  const overlay = document.querySelector('[data-shell-overlay]')
+  if (!seat || !overlay || !seat.closest('[data-conversation-variant="main"]')) return
+  const update = () => {
+    const { top, height } = seat.getBoundingClientRect()
+    overlay.toggleAttribute('data-dsm-composer', height > 0)
+    overlay.style.setProperty('--dsm-composer-top', top + 'px')
+  }
+  const observer = new ResizeObserver(update)
+  observer.observe(seat)
+  observer.observe(seat.parentElement)
+  update()
+  return () => {
+    observer.disconnect()
+    overlay.removeAttribute('data-dsm-composer')
+    overlay.style.removeProperty('--dsm-composer-top')
+  }
+}
+
 /** 展开时仍使用原 Slot 和原编辑器，避免更换视图丢掉输入法组合、草稿和焦点。 */
 export function Tools({ t }) {
   const anchor = useRef(null)
   const [expanded, setExpanded] = useState(false)
+  useLayoutEffect(() => reserveComposer(anchor.current), [])
   return <span ref={anchor} data-dsm-tools={expanded}>
     <Button size="sm" variant="ghost" aria-expanded={expanded} aria-label={t('tools')}
       onMouseDown={event => event.preventDefault()} onClick={() => setExpanded(value => !value)}>

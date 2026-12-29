@@ -29,8 +29,24 @@ async function measure(page) {
   })
 }
 
+/** 悬浮入口不能挡住编辑器和操作行。实际命中测试还可发现透明祖先吞掉点击。 */
+async function checkInspector(page, primary) {
+  const launcher = page.getByRole('button', { name: /^NodeJS inspector and Host CPU captures/ })
+  await launcher.waitFor()
+  await settle(page)
+  const [button, seat] = await Promise.all([launcher.boundingBox(), page.locator('[data-composer-seat]:visible').first().boundingBox()])
+  assert.ok(button.y >= 0 && button.y + button.height <= seat.y, JSON.stringify({ button, seat }))
+  for (const control of [primary, launcher]) {
+    assert.ok(await control.evaluate(node => {
+      const r = node.getBoundingClientRect()
+      return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+    }), await control.getAttribute('aria-label'))
+  }
+}
+
 test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', { timeout: 120000 }, async t => {
   const extras = process.argv.slice(2)
+  const inspector = extras.some(path => path.includes('dsh-experimental-inspector-profile'))
   const host = await openHost(extras)
   let browser
   t.after(async () => { await browser?.close(); await host.close() })
@@ -72,6 +88,7 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
     assert.ok(Math.max(...centers) - Math.min(...centers) <= 2, JSON.stringify(m.controls))
     assert.ok(m.controls.every(b => b.x >= 0 && b.right <= width))
     assert.ok(m.controls.some(b => b.label === 'Stop generating'))
+    if (inspector) await checkInspector(page, button('Stop generating'))
   }
   t.diagnostic(JSON.stringify(sizes))
   await page.setViewportSize({ width: 390, height: 745 })
@@ -90,6 +107,13 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
   await tools.click()
   await page.locator('[data-slot="conversation.input.permission"] button').first().waitFor()
   assert.ok((await measure(page)).dock > 0)
+  if (inspector) {
+    const send = button('Send message')
+    await checkInspector(page, send)
+    await page.setViewportSize({ width: 360, height: 456 })
+    await checkInspector(page, send)
+    await page.setViewportSize({ width: 390, height: 745 })
+  }
   assert.equal(await page.locator('[data-dsm-terminal]').count(), extras.some(s => s.includes('global-terminal')) ? 1 : 0)
   await tools.click()
   const upload = page.locator('[data-composer-card] input[type=file]').first()
