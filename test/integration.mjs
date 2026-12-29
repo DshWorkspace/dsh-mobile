@@ -188,6 +188,70 @@ test('Codex 模型行独立于输入工具，预测、终端及 Review 保留原
   assert.deepEqual(web.errors, [])
 })
 
+test('选择器样式按设备保存，桌面沿用底栏，手机可切回原生入口', { timeout: 120000 }, async t => {
+  const web = await start(t)
+  const pc = await skin(web, false)
+  await pc.setViewportSize({ width: 1280, height: 810 })
+  const phone = await skin(web, true)
+  const desktopPicker = pc.locator('[data-input-scroll] + div [data-chatgpt-picker="desktop"]')
+  const mobilePicker = phone.locator(mobileModel)
+  await mobilePicker.waitFor()
+  assert.equal(await desktopPicker.count(), 0)
+
+  async function settings(page) {
+    if (page === phone) await page.locator('[data-sidebar-opener]:visible').first().tap()
+    await page.getByRole('button', { name: '账号菜单' }).first().click()
+    await page.getByText('设置', { exact: true }).last().click()
+    const row = name => page.getByText(name, { exact: true }).locator('../..')
+    await row('模型选择器样式').waitFor()
+    assert.match(await row('模型选择器样式').innerText(), page === phone ? /仅影响移动端/ : /仅影响桌面端/)
+    return async (name, choice) => {
+      const button = row(name).getByRole('button')
+      await button.scrollIntoViewIfNeeded()
+      const select = page === phone ? 'tap' : 'click'
+      await button[select]()
+      await page.getByRole('menuitem', { name: choice, exact: true })[select]()
+      await row(name).getByRole('button', { name: choice, exact: true }).waitFor()
+    }
+  }
+
+  const draft = pc.locator('[data-composer-input]').first()
+  await draft.click()
+  await pc.keyboard.insertText('切换样式时保留')
+  const desktop = await settings(pc)
+  assert.equal(await pc.getByText('适用范围', { exact: true }).count(), 0)
+  await desktop('模型选择器样式', 'ChatGPT 样式')
+  await desktop('适用范围', '所有 Harness')
+  await pc.keyboard.press('Escape')
+  await desktopPicker.waitFor()
+  assert.equal(await draft.innerText(), '切换样式时保留')
+  const mobile = await settings(phone)
+  await mobile('模型选择器样式', '默认')
+  await phone.keyboard.press('Escape')
+  await mobilePicker.waitFor({ state: 'detached' })
+  await phone.locator('[data-input-scroll] + div').locator(modelButton).waitFor()
+  assert.deepEqual(await web.api('codex/model-picker-style'), {
+    desktop: { style: 'chatgpt', scope: 'all' }, mobile: { style: 'default', scope: 'codex' },
+  })
+  assert.equal(web.calls.some(call => call.method === 'thread/settings/update'), false)
+  await pc.reload()
+  const trigger = desktopPicker.getByRole('button', { name: /选择模型/ })
+  await trigger.click()
+  const menu = pc.locator('[data-model-menu]')
+  await settle(menu)
+  const anchor = await trigger.boundingBox()
+  const panel = await menu.boundingBox()
+  assert.ok(panel.y + panel.height <= anchor.y && Math.abs(panel.x + panel.width - anchor.x - anchor.width) < 1)
+  const track = await menu.getByRole('slider').boundingBox()
+  await pc.mouse.move(track.x + track.width * .18, track.y + track.height / 2)
+  await pc.mouse.down()
+  await pc.mouse.move(track.x + track.width - 4, track.y + track.height / 2, { steps: 12 })
+  await pc.mouse.up()
+  await desktopPicker.locator('[data-codex-effort="persistent"]').waitFor()
+  assert.deepEqual(web.calls.filter(call => call.method === 'thread/settings/update').map(call => call.params.effort), ['persistent'])
+  assert.deepEqual(web.errors, [])
+})
+
 test('连续跨档复用标题，保存期间可以再次拖动，只追加最后松手的档位', { timeout: 120000 }, async t => {
   const web = await start(t)
   const page = await skin(web, true)
@@ -332,6 +396,12 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
   assert.equal(await slider.getAttribute('aria-valuetext'), 'medium')
   const track = await slider.boundingBox()
   await adjust(() => slider.tap({ position: { x: 5, y: track.height / 2 } }), { model: 'gpt-test', effort: 'low' })
+  await checkLevel('low')
+  // 单独等一次完整退出。快速重开时浏览器可能在首次绘制前合并两次状态切换。
+  await model.tap()
+  await menu.waitFor({ state: 'detached' })
+  assert.deepEqual(await phases.evaluate(seen => [...seen].sort()), ['dismiss', 'enter'])
+  await model.tap()
   await checkLevel('low')
   // 连续触摸关闭再打开。新一轮入场结束后，旧的退出定时器不能把可交互的面板卸载。
   const trigger = await model.boundingBox()
