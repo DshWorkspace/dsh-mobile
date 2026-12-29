@@ -86,12 +86,23 @@ test('Codex 输入预测、速度、终端及 Review 保留原交互', { timeout
   assert.ok(compact > initial)
   const tools = page.locator('[data-dsm-tools] > button').first()
   const speed = page.getByRole('switch', { name: 'Fast' })
-  await speed.waitFor({ state: 'hidden' })
-  await tools.click()
-  await speed.waitFor()
-  await page.locator('[data-dsm-terminal]').waitFor()
-  await page.getByText('工作目录', { exact: true }).first().waitFor()
-  await tools.click()
+  const review = page.locator('.review-composer-btn')
+  async function checkReviewPosition() {
+    await speed.waitFor({ state: 'hidden' })
+    const before = await review.boundingBox()
+    await tools.click()
+    await speed.waitFor()
+    await page.locator('[data-dsm-terminal]').waitFor()
+    await page.getByText('工作目录', { exact: true }).first().waitFor()
+    const expanded = await review.boundingBox()
+    await tools.click()
+    await speed.waitFor({ state: 'hidden' })
+    const collapsed = await review.boundingBox()
+    for (const box of [expanded, collapsed]) {
+      assert.ok(Math.abs(box.x - before.x) < 1 && Math.abs(box.y - before.y) < 1, JSON.stringify({ before, box }))
+    }
+  }
+  await checkReviewPosition()
   const editor = page.locator('[data-composer-input]').first()
   await editor.click()
   await page.keyboard.press('Space')
@@ -100,7 +111,9 @@ test('Codex 输入预测、速度、终端及 Review 保留原交互', { timeout
   await page.keyboard.insertText('补充一行')
   const draft = suggestion + '\n补充一行'
   assert.equal(await editor.innerText(), draft)
-  const review = page.locator('.review-composer-btn')
+  // 最窄的测试视口也要容得下更长的「带草稿 Review」和发送按钮。
+  await page.setViewportSize({ width: 320, height: 745 })
+  await checkReviewPosition()
   const send = page.getByRole('button', { name: '发送消息', exact: true }).first()
   assert.ok(Math.abs((await review.boundingBox()).y - (await send.boundingBox()).y) < 5)
   await review.click()

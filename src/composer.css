@@ -1,11 +1,19 @@
-/* 沿用宿主的编辑器、附件和命令菜单。把工具行的分组展开成同一组 flex 项，
-   用原控件换行，避免切换选项时重新挂载组件或迁移 DOM。 */
+/* 收起和展开时常用按钮始终共用同一行的间距，避免 Review 随右侧分组切换而移动。
+   保留宿主的 hidden 状态，让活动面板照常接管工具行。 */
 [data-composer-card]:has([data-dsm-tools]) > [data-input-scroll] + div {
   gap: 0 6px;
   justify-content: flex-start;
   flex-wrap: wrap;
+  @media (width < 360px) {
+    column-gap: 4px;
+  }
 }
-[data-composer-card]:has([data-dsm-tools]) > [data-input-scroll] + div > div:not([hidden]):has(> [data-slot="conversation.input.left"]),
+[data-composer-card]:has([data-dsm-tools]) :is(
+  [data-input-scroll] + div > div:not([hidden]):has(> [data-slot="conversation.input.left"]),
+  [data-input-scroll] + div > div:has(> div:not([hidden]) > [data-slot="conversation.input.right"]),
+  div:not([hidden]):has(> [data-slot="conversation.input.right"]),
+  [data-slot="conversation.input.model"] > div:has(> :first-child + div > button[aria-haspopup="menu"])
+),
 [data-dsm-tools] {
   display: contents;
 }
@@ -32,17 +40,10 @@
   display: none !important;
 }
 
-/* 额外控件和统计在上，常用操作仍在底边。活动面板的 hidden 状态由宿主管理。 */
+/* 额外控件和统计在上，常用操作仍在底边。 */
 [data-composer-card]:has([data-dsm-tools="true"]) + [data-composer-dock] {
   order: -1;
   padding: 0 0 4px;
-}
-[data-composer-card]:has([data-dsm-tools="true"]) :is(
-  [data-input-scroll] + div > div:has([data-slot="conversation.input.right"]),
-  div:not([hidden]):has(> [data-slot="conversation.input.right"]),
-  [data-slot="conversation.input.model"] > div:has(> :first-child + div > button[aria-haspopup="menu"])
-) {
-  display: contents;
 }
 [data-composer-card]:has([data-dsm-tools="true"]) :is(
   div:has(> [data-slot="conversation.input.permission"]),
