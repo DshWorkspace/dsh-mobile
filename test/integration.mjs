@@ -18,6 +18,10 @@ const models = [
     serviceTiers: [fast] },
   { model: 'plain', displayName: 'Plain', supportedReasoningEfforts: [] },
   { model: 'fixed', displayName: 'Fixed', defaultReasoningEffort: 'high', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] },
+  ...['xhigh', 'max'].map(top => ({
+    model: 'top-' + top, displayName: 'Top ' + top, defaultReasoningEffort: 'high',
+    supportedReasoningEfforts: [{ reasoningEffort: 'high' }, { reasoningEffort: top }],
+  })),
   { model: 'multi', displayName: 'Multi', serviceTiers: [fast, { id: 'ultrafast', name: 'Ultra Fast' }] },
   { model: 'long', displayName: 'Long Model Name for Compact Mobile Screens' },
 ]
@@ -505,40 +509,50 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
     }
   }
   assert.equal(await page.locator('[data-shortcut-modal="sidebar"]:visible').count(), 0)
-  await checkLevel('xhigh')
+  const fastXHigh = await checkLevel('xhigh')
   const snapped = await thumb.boundingBox()
   assert.ok(Math.abs(snapped.x + snapped.width / 2 - (x + width / 2)) < 1, '松手后应吸附到最近档位')
   // 关掉 Fast 后单独检查档位动效，避免把速度产生的流星当成强度高亮。
   await adjust(() => cardSwitch.tap(), { serviceTier: 'default' })
   await adjust(() => slider.press('ArrowLeft'), { model: 'gpt-test', effort: 'high' })
   const [ordinary, caption] = await checkLevel('high')
+  assert.deepEqual(fastXHigh, [ordinary, caption], 'Fast 不应改变未封顶 xhigh 的配色')
   assert.equal(await flowing(), false)
-  const bursts = await thumb.evaluateHandle(knob => {
+  const bursts = await page.evaluateHandle(() => {
     const starts = []
-    knob.addEventListener('animationstart', ({ target, pseudoElement }) => {
+    document.addEventListener('animationstart', ({ target, pseudoElement }) => {
+      if (!target.closest('[data-codex-effort-thumb]')) return
       const style = getComputedStyle(target, pseudoElement || null)
       if (pseudoElement && style.animationIterationCount === '1' && parseFloat(style.animationDuration)) starts.push(pseudoElement)
     })
     return starts
   })
-  let enhanced
-  for (const effort of ['xhigh', 'max', 'ultra']) {
-    await adjust(() => effort === 'ultra' ? slider.tap({ position: { x: width * 0.8, y: height / 2 } })
-      : slider.press('ArrowRight'), { model: 'gpt-test', effort })
+  async function checkEffects(effort, highlighted) {
     const [title, label] = await checkLevel(effort)
     assert.equal(await slider.getAttribute('aria-valuetext'), effort)
-    assert.equal(await flowing(), true, `${effort} 应显示流动轨道`)
+    assert.equal(await flowing(), highlighted, `${effort} 流动轨道`)
     const gradient = await menu.locator('[data-codex-effort-fill]').evaluate(fill => {
       const layer = getComputedStyle(fill.firstElementChild, '::before')
       return Number(layer.opacity) > 0 ? layer.backgroundImage : 'none'
     })
-    assert.match(gradient, /linear-gradient/)
-    enhanced ??= { title, gradient }
-    assert.equal(label, title)
-    assert.deepEqual({ title, gradient }, enhanced)
     const emitted = await bursts.evaluate(starts => starts.splice(0))
+    if (!highlighted) {
+      assert.deepEqual([title, label], [ordinary, caption])
+      assert.equal(gradient, 'none')
+      assert.deepEqual(emitted, [])
+      return
+    }
+    assert.match(gradient, /linear-gradient/)
+    assert.equal(label, title)
     assert.ok(emitted.length > 0 && new Set(emitted).size === emitted.length, `切入 ${effort} 时每层光点应只扩散一次`)
+    return { title, gradient }
   }
+  for (const effort of ['xhigh', 'max']) {
+    await adjust(() => slider.press('ArrowRight'), { model: 'gpt-test', effort })
+    await checkEffects(effort, false)
+  }
+  await adjust(() => slider.tap({ position: { x: width * 0.8, y: height / 2 } }), { model: 'gpt-test', effort: 'ultra' })
+  const enhanced = await checkEffects('ultra', true)
   const normal = await particleSpeed()
   assert.ok(normal > .13 && normal < .17, `普通速度下星点应向左漂移，实测每秒 ${normal} 个轨道宽`)
   await adjust(() => slider.press('ArrowRight'), { model: 'gpt-test', effort: 'persistent' })
@@ -547,7 +561,7 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
   assert.ok(orbit.some(point => point.left > .05) && orbit.some(point => point.left < -.05),
     'Persistent 星点应同时上下移动并沿轨道双向穿行')
   await adjust(() => slider.press('ArrowLeft'), { model: 'gpt-test', effort: 'ultra' })
-  await checkLevel('ultra')
+  assert.deepEqual(await checkEffects('ultra', true), enhanced)
   await adjust(() => cardSwitch.tap(), { serviceTier: 'priority' })
   await picker.locator('[role="switch"][aria-checked="true"]').waitFor()
   const accelerated = await particleSpeed()
@@ -589,11 +603,20 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
   await model.tap()
   await menu.getByText('high', { exact: true }).waitFor()
   assert.equal(await slider.count(), 0)
+  // 同一档位在另一个模型上封顶时，标题、常驻栏和轨道应与 Ultra 一致。
+  for (const effort of ['xhigh', 'max']) {
+    const target = 'top-' + effort
+    await search('Top ' + effort, { model: target, effort: 'high' })
+    await model.tap()
+    await checkLevel('high')
+    await adjust(() => slider.press('End'), { model: target, effort })
+    assert.deepEqual(await checkEffects(effort, true), enhanced)
+  }
   await search('Plain', { model: 'plain' })
   await model.tap()
   await menu.waitFor()
   assert.equal(await slider.count() + await reset.count(), 0)
-  assert.doesNotMatch(await model.innerText(), /high/i)
+  assert.doesNotMatch(await model.innerText(), /high|max/i)
   await search('Multi', { model: 'multi' })
   await picker.locator(modelButton).first().tap()
   await choose(() => page.getByText('Ultra Fast', { exact: true }).tap(), { serviceTier: 'ultrafast' })
