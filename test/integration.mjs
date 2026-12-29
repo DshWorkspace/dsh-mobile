@@ -209,28 +209,32 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
   async function choose(action, changes) {
     const [response] = await Promise.all([page.waitForResponse('**/api/codex/thread-action'), action()])
     assert.equal(response.status(), 200, await response.text())
-    await menu.waitFor({ state: 'hidden' })
     expected.push({ threadId: id, ...changes })
     assert.equal(submissions, expected.length)
     assert.deepEqual(writes(), expected)
   }
+  async function adjust(action, changes) {
+    const card = await menu.elementHandle()
+    await choose(action, changes)
+    assert.ok(await card.evaluate(node => node.isConnected && !node.inert), '调整时原卡片应保持可操作')
+    assert.equal(await model.getAttribute('aria-expanded'), 'true')
+  }
   // 在点击之前监听真实动画，短动画不依赖自动化拿到页面控制权的时机。
   const phases = await page.evaluateHandle(() => {
     const seen = new Set()
-    document.addEventListener('animationstart', ({ target }) => {
+    document.addEventListener('animationstart', ({ target, pseudoElement }) => {
       const panel = target.closest('[data-model-menu]')
-      if (!panel || !parseFloat(getComputedStyle(target).animationDuration)) return
+      if (!panel || !parseFloat(getComputedStyle(target, pseudoElement || null).animationDuration)) return
       seen.add(panel.dataset.menuPhase)
       if (panel.dataset.menuPhase === 'dismiss' && !panel.inert) seen.add('interactive-exit')
     })
     return seen
   })
-  async function openLevel(id) {
-    await model.tap()
+  async function checkLevel(id) {
     const level = '[data-codex-effort="' + id + '"]'
     const title = menu.locator(level)
     const caption = picker.locator(level)
-    await title.waitFor()
+    await Promise.all([title.waitFor(), caption.waitFor()])
     await Promise.all([settle(menu), settle(picker)])
     const panel = await menu.boundingBox()
     for (const label of [title, modelRow.locator('[data-model-id]')]) {
@@ -243,63 +247,93 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
   await choose(() => fastSwitch.tap(), { serviceTier: 'priority' })
   await picker.locator('[role="switch"][aria-checked="true"]').waitFor()
   await model.tap()
-  await choose(() => menu.getByRole('switch', { name: 'Fast' }).tap(), { serviceTier: 'default' })
-  await picker.locator('[role="switch"][aria-checked="false"]').waitFor()
-  await choose(() => fastSwitch.tap(), { serviceTier: 'priority' })
-  await model.tap()
-  assert.equal(await slider.inputValue(), '1')
+  // 连续切换卡片里的 Fast，再直接操作滑杆，不借助输入栏重新打开卡片。
+  const cardSwitch = menu.getByRole('switch', { name: 'Fast' })
+  const flowing = () => menu.locator('[data-codex-effort-fill]').evaluate(fill => fill.getAnimations({ subtree: true })
+    .some(animation => animation.playState === 'running' && animation.effect.getTiming().iterations === Infinity))
+  for (const enabled of [false, true]) {
+    await adjust(() => cardSwitch.tap(), { serviceTier: enabled ? 'priority' : 'default' })
+    await picker.locator(`[role="switch"][aria-checked="${enabled}"]`).waitFor()
+    assert.equal(await cardSwitch.getAttribute('aria-checked'), String(enabled))
+    assert.equal(await flowing(), enabled, '普通档位的轨道动效应跟随 Fast')
+  }
+  assert.equal(await slider.getAttribute('aria-valuetext'), 'medium')
   const track = await slider.boundingBox()
-  await choose(() => slider.tap({ position: { x: 5, y: track.height / 2 } }), { model: 'gpt-test', effort: 'low' })
-  await openLevel('low')
+  await adjust(() => slider.tap({ position: { x: 5, y: track.height / 2 } }), { model: 'gpt-test', effort: 'low' })
+  await checkLevel('low')
   // 连续触摸关闭再打开。新一轮入场结束后，旧的退出定时器不能把可交互的面板卸载。
   const trigger = await model.boundingBox()
   for (let i = 0; i < 2; i++) await page.touchscreen.tap(trigger.x + trigger.width / 2, trigger.y + trigger.height / 2)
   await settle(menu)
-  assert.equal(await slider.inputValue(), '0')
+  assert.equal(await slider.getAttribute('aria-valuetext'), 'low')
 
   // 用真实触屏序列跨越多个档位，同时装载侧栏手势插件，手指松开前不应写任何设置。
   const cdp = await page.context().newCDPSession(page)
   const { x, y, width, height } = await slider.boundingBox()
   const thumb = menu.locator('[data-codex-effort-thumb]')
-  const startX = (await thumb.boundingBox()).x
+  const origin = await thumb.boundingBox()
   const touch = (type, fraction) => cdp.send('Input.dispatchTouchEvent', {
     type, touchPoints: fraction == null ? [] : [{ x: x + width * fraction, y: y + height / 2 }],
   })
   for (const cancel of [true, false]) {
-    await touch('touchStart', 0.04)
+    await touch('touchStart', (origin.x + origin.width / 2 - x) / width)
     await touch('touchMove', 0.25)
-    await touch('touchMove', 0.5)
-    assert.equal(await slider.inputValue(), '3')
-    assert.match(await menu.innerText(), /xhigh/i)
-    await settle(menu)
-    const marker = await thumb.boundingBox()
-    assert.ok(Math.abs(marker.x + marker.width / 2 - (x + width / 2)) < 2)
-    assert.ok((await menu.locator('[data-codex-effort-fill]').boundingBox()).width > width / 3)
+    // 三个触点都对应 xhigh。在浏览器绘制下一帧后取样，不等过渡结束，以免漏掉滞后和跳档。
+    for (const fraction of [0.46, 0.5, 0.54]) {
+      await touch('touchMove', fraction)
+      const finger = x + width * fraction
+      const { marker, fill } = await menu.evaluate(async panel => {
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+        const knob = panel.querySelector('[data-codex-effort-thumb]').getBoundingClientRect()
+        const rail = panel.querySelector('[data-codex-effort-fill]').getBoundingClientRect()
+        return { marker: knob.x + knob.width / 2, fill: rail.right }
+      })
+      assert.ok(Math.abs(marker - finger) < 3 && Math.abs(fill - marker) < 2, JSON.stringify({ finger, marker, fill }))
+      assert.equal(await slider.getAttribute('aria-valuetext'), 'xhigh')
+      assert.match(await menu.innerText(), /xhigh/i)
+    }
     assert.equal(await picker.locator('[data-codex-effort]').getAttribute('data-codex-effort'), 'low')
     assert.equal(submissions, expected.length)
     if (cancel) {
       await touch('touchCancel')
-      assert.equal(await slider.inputValue(), '0')
+      assert.equal(await slider.getAttribute('aria-valuetext'), 'low')
       assert.doesNotMatch(await menu.innerText(), /xhigh/i)
       await settle(menu)
-      assert.ok(Math.abs((await thumb.boundingBox()).x - startX) < 1)
+      assert.ok(Math.abs((await thumb.boundingBox()).x - origin.x) < 1)
     } else {
-      await choose(() => touch('touchEnd'), { model: 'gpt-test', effort: 'xhigh' })
+      await adjust(() => touch('touchEnd'), { model: 'gpt-test', effort: 'xhigh' })
     }
   }
   assert.equal(await page.locator('[data-shortcut-modal="sidebar"]:visible').count(), 0)
-  const [ordinary, caption] = await openLevel('xhigh')
-  await choose(() => slider.tap({ position: { x: width * 0.8, y: height / 2 } }), { model: 'gpt-test', effort: 'ultra' })
-  const [ultra, ultraCaption] = await openLevel('ultra')
+  const [ordinary, caption] = await checkLevel('xhigh')
+  const snapped = await thumb.boundingBox()
+  assert.ok(Math.abs(snapped.x + snapped.width / 2 - (x + width / 2)) < 1, '松手后应吸附到最近档位')
+  // 扩散光点属于手柄，不能把轨道自身的循环动画当作进入 Ultra 的反馈。
+  const bursts = await thumb.evaluateHandle(knob => {
+    const starts = []
+    knob.addEventListener('animationstart', ({ target, pseudoElement }) => {
+      const style = getComputedStyle(target, pseudoElement || null)
+      if (pseudoElement && style.animationIterationCount === '1' && parseFloat(style.animationDuration)) starts.push(pseudoElement)
+    })
+    return starts
+  })
+  await adjust(() => slider.tap({ position: { x: width * 0.8, y: height / 2 } }), { model: 'gpt-test', effort: 'ultra' })
+  const [ultra, ultraCaption] = await checkLevel('ultra')
   assert.equal(ultra, ultraCaption)
+  const emitted = await bursts.jsonValue()
+  assert.ok(emitted.length > 0 && new Set(emitted).size === emitted.length, '每层光点应只扩散一次')
   assert.deepEqual(await phases.evaluate(seen => [...seen].sort()), ['dismiss', 'enter'])
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await phases.evaluate(seen => seen.clear())
-  await choose(() => slider.press('ArrowRight'), { model: 'gpt-test', effort: 'persistent' })
-  const [persistent, persistentCaption] = await openLevel('persistent')
+  await adjust(() => slider.press('ArrowRight'), { model: 'gpt-test', effort: 'persistent' })
+  const [persistent, persistentCaption] = await checkLevel('persistent')
+  assert.equal(await flowing(), false)
   assert.equal(persistent, persistentCaption)
   assert.equal(new Set([ordinary, caption, ultra, persistent]).size, 4)
-  await choose(() => reset.tap(), { model: 'gpt-test', effort: 'medium' })
+  await adjust(() => reset.tap(), { model: 'gpt-test', effort: 'medium' })
+  await checkLevel('medium')
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden' })
   assert.deepEqual(await phases.evaluate(seen => [...seen]), [])
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   assert.equal(await fastSwitch.getAttribute('aria-checked'), 'true')
@@ -315,6 +349,7 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
     await input.fill(name)
     const option = menu.getByRole('menuitemradio')
     await choose(() => option.tap(), changes)
+    await menu.waitFor({ state: 'hidden' })
     assert.ok((await model.innerText()).includes(name))
   }
   await model.tap()
@@ -332,6 +367,16 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
   await picker.locator(modelButton).first().tap()
   await choose(() => page.getByText('Ultra Fast', { exact: true }).tap(), { serviceTier: 'ultrafast' })
   await picker.getByText('Ultra Fast', { exact: true }).waitFor()
+  await model.tap()
+  for (const [name, serviceTier] of [['Fast', 'priority'], ['Ultra Fast', 'ultrafast']]) {
+    await menu.locator('button[aria-haspopup="menu"]').tap()
+    const speed = menu.getByRole('menuitem', { name, exact: true })
+    await adjust(() => speed.tap(), { serviceTier })
+    await picker.locator(`[data-codex-speed="${serviceTier}"]`).waitFor()
+    await speed.waitFor({ state: 'hidden' })
+  }
+  await page.touchscreen.tap(4, 4)
+  await menu.waitFor({ state: 'hidden' })
   await page.setViewportSize({ width: 320, height: 300 })
   await model.tap()
   await search('Long', { model: 'long', serviceTier: 'default' })
