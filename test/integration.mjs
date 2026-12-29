@@ -409,6 +409,23 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
   const cardSwitch = menu.getByRole('switch', { name: 'Fast' })
   const flowing = () => menu.locator('[data-codex-effort-fill]').evaluate(fill => fill.getAnimations({ subtree: true })
     .some(animation => animation.playState === 'running' && animation.effect.getTiming().iterations === Infinity))
+  // 渐变本身也在动。跟踪星点层的实际位置，扣除纹理首尾循环，排除原地打转。
+  const particleSpeed = () => menu.locator('[data-codex-effort-fill]').evaluate(async fill => {
+    const stream = fill.firstElementChild.firstElementChild
+    const width = fill.getBoundingClientRect().width
+    const start = await new Promise(requestAnimationFrame)
+    let x = stream.getBoundingClientRect().left
+    let distance = 0
+    let now
+    do {
+      now = await new Promise(requestAnimationFrame)
+      const next = stream.getBoundingClientRect().left
+      const dx = (x - next) / width
+      distance += dx - Math.round(dx)
+      x = next
+    } while (now - start < 400)
+    return 1000 * distance / (now - start)
+  })
   for (const enabled of [false, true]) {
     await adjust(() => cardSwitch.tap(), { serviceTier: enabled ? 'priority' : 'default' })
     await picker.locator(`[role="switch"][aria-checked="${enabled}"]`).waitFor()
@@ -503,8 +520,12 @@ test('手机模型栏可直接切速、拖动和重置强度、搜索切换模�
     const emitted = await bursts.evaluate(starts => starts.splice(0))
     assert.ok(emitted.length > 0 && new Set(emitted).size === emitted.length, `切入 ${effort} 时每层光点应只扩散一次`)
   }
+  const normal = await particleSpeed()
+  assert.ok(normal > .13 && normal < .17, `普通速度下星点应向左漂移，实测每秒 ${normal} 个轨道宽`)
   await adjust(() => cardSwitch.tap(), { serviceTier: 'priority' })
   await picker.locator('[role="switch"][aria-checked="true"]').waitFor()
+  const accelerated = await particleSpeed()
+  assert.ok(accelerated > normal * 3, `Fast 星点应明显加速，实测每秒 ${accelerated} 个轨道宽`)
   assert.deepEqual(await phases.evaluate(seen => [...seen].sort()), ['dismiss', 'enter'])
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await phases.evaluate(seen => seen.clear())
