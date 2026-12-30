@@ -20,7 +20,7 @@
     "build": "node scripts/build.mjs",
     "package:plugin": "npm run build && node scripts/package.mjs",
     "test": "npm run package:plugin && npm run test:web",
-    "test:web": "node test/web.mjs",
+    "test:web": "node --test test/files.mjs && node test/web.mjs",
     "test:integration": "node --test test/integration.mjs"
   },
   "devDependencies": { "esbuild": "0.28.2", "playwright-core": "1.49.1" }
