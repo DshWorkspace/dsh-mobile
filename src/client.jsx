@@ -8,8 +8,10 @@ import composer from './composer.css'
 
 const id = 'dsh-mobile'
 const labels = {
-  zh: { views: '切换视图', actions: '会话操作', tools: '输入工具', terminal: '终端', downloadFailed: '文件下载失败，请重试' },
-  en: { views: 'Switch view', actions: 'Session actions', tools: 'Composer tools', terminal: 'Terminal', downloadFailed: 'Could not download the file. Try again.' },
+  zh: { views: '切换视图', actions: '会话操作', tools: '输入工具', terminal: '终端', downloadFailed: '文件下载失败，请重试',
+    turns: '{turns}轮', calls: '{turns}轮·{calls}次', steps: '{turns}轮·{steps}步' },
+  en: { views: 'Switch view', actions: 'Session actions', tools: 'Composer tools', terminal: 'Terminal', downloadFailed: 'Could not download the file. Try again.',
+    turns: '{turns} turns', calls: '{turns} turns·{calls} calls', steps: '{turns} turns·{steps} steps' },
 }
 
 export const inject = ['slots', 'locale', 'uiResponsive']
@@ -38,10 +40,10 @@ export function apply(ctx) {
     return () => style.remove()
   })
   function mount(scope, name, Control, injectProps) {
-    function Mobile({ useMobile, useMediaQuery, sessionId, t, input }) {
+    function Mobile({ useMobile, useMediaQuery, sessionId, t, input, useProjection }) {
       const mobile = useMobile()
       const narrow = useMediaQuery('(width < 768px)')
-      return mobile && narrow ? <Control key={sessionId} t={t} input={input} /> : null
+      return mobile && narrow ? <Control key={sessionId} t={t} input={input} useProjection={useProjection} /> : null
     }
     scope.slots.inject(name, () => scope.slots.register({ name, id, order: 100, locale: id, inject: injectProps }, Mobile))
   }

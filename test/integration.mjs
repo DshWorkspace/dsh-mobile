@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { writeFile } from 'node:fs/promises'
-import { resolve, join } from 'node:path'
+import { appendFile, writeFile } from 'node:fs/promises'
+import { dirname, resolve, join } from 'node:path'
 import test from 'node:test'
 import { nativeRpc } from '../../DSH_ChatGPT/test/support/codex-rpc.mjs'
 import { openWeb } from '../../dsh-orchestrator/test/fixture.mjs'
@@ -30,12 +30,12 @@ const mobileModel = '[data-codex-mobile-model]'
 const modelButton = '[data-slot="conversation.input.model"] button[aria-haspopup="menu"]'
 
 /** 使用现有 Codex RPC 和 Orchestrator 离线夹具，完整装配 DSH 插件，避免读取个人会话。 */
-async function start(t) {
+async function start(t, records, reply = '移动端会话验证。') {
   const cwd = resolve('.runtime')
   const now = Math.floor(Date.now() / 1000)
   const turn = { id: 't1', status: 'completed', items: [
     { type: 'userMessage', id: 'u', content: [{ type: 'text', text: '检查移动端排版' }] },
-    { type: 'agentMessage', id: 'a', text: '移动端会话验证。' },
+    { type: 'agentMessage', id: 'a', text: reply },
   ] }
   const thread = { id, cwd, projectId: 'proj', model: 'gpt-test', reasoningEffort: 'medium', name: '移动端适配验证', preview: 'Layout',
     modelProvider: 'openai', source: 'cli', status: { type: 'idle' }, createdAt: now, updatedAt: now, turns: [turn] }
@@ -61,6 +61,10 @@ async function start(t) {
       default: return { data: [], items: [], requests: [], queue: [], nextCursor: null }
     }
   })
+  if (records) {
+    thread.path = join(dirname(socketPath), 'rollout.jsonl')
+    await writeFile(thread.path, records)
+  }
   process.env.REVIEW_CODEX_SOCKET = socketPath
   const web = await openWeb(true)
   t.after(() => web.close())
@@ -71,7 +75,7 @@ async function start(t) {
   await writeFile(join(agents, 'web-predictions.json'), JSON.stringify({
     predictions: { [id]: { turnId: turn.id, text: suggestion, updatedAt: Date.now() } },
   }))
-  return { ...web, calls }
+  return { ...web, calls, rollout: thread.path }
 }
 
 async function skin(web, mobile) {
@@ -185,6 +189,65 @@ async function checkTools(page) {
     assert.ok(Math.abs(box.x - before.x) < 1 && Math.abs(box.y - before.y) < 1, JSON.stringify({ before, box }))
   }
 }
+
+/** 只计入实际显示的文字，保留在读屏名称和悬浮提示中的长读数不占布局。 */
+function statReadings(dock) {
+  return dock.evaluate(node => [...node.querySelectorAll('button, [data-composer-stat] > span')].filter(b => b.offsetWidth).map(button => {
+    const icon = button.querySelector('svg').getBoundingClientRect()
+    const after = getComputedStyle(button, '::after').content
+    return { text: button.innerText + (after === 'none' ? '' : JSON.parse(after)),
+      icon: icon.width, y: icon.y, clipped: button.scrollWidth > button.clientWidth }
+  }))
+}
+
+test('会话统计在手机上常驻并精简，展开工具不变，宽屏恢复完整读数', { timeout: 100000 }, async t => {
+  const record = (type, fields) => JSON.stringify({ type, payload: { turn_id: 't1', ...fields } }) + '\n'
+  const call = (i, input_tokens, cached_input_tokens) => record('token_usage_record', {
+    response_id: String(i), model: 'gpt-6.3-astra', usage: { input_tokens, cached_input_tokens, output_tokens: 1000 },
+  })
+  const web = await start(t, record('event_msg', { type: 'task_started' }), '测试滚动时信息栏能否遮住正文。'.repeat(80))
+  const page = await skin(web, true)
+  const dock = page.locator('[data-composer-dock]')
+  const tools = page.locator('[data-dsm-tools] > button').first()
+  assert.equal(await dock.isVisible(), false)
+  // 先收到仅含输出的记录，没有缓存分母。补齐用量后应原地更新。
+  await appendFile(web.rollout, call(0, 0, 0))
+  await dock.getByText(/1K tok/).waitFor({ state: 'attached' })
+  assert.deepEqual((await statReadings(dock)).map(r => r.text), ['1轮·1次', '1K'])
+  await appendFile(web.rollout, Array.from({ length: 69 }, (_, i) => call(i + 1, 131000, 119210)).join('')
+    + record('event_msg', { type: 'token_count', info: { last_token_usage: { total_tokens: 25000 }, model_context_window: 100000 } })
+    + record('event_msg', { type: 'task_complete', duration_ms: 700000 }))
+  await dock.getByText('25%', { exact: true }).waitFor({ state: 'attached' })
+  assert.ok(await dock.isVisible(), '收起工具时仍应显示统计')
+  await page.locator('[data-conversation-scroll]').evaluate(node => { node.scrollTop = node.scrollHeight / 3 })
+  const colors = new Set()
+  for (const width of [360, 320, 430]) {
+    await page.setViewportSize({ width, height: 745 })
+    if (width !== 360) await tools.tap()
+    if (width === 430) {
+      await page.emulateMedia({ colorScheme: 'dark' })
+      await page.locator('body[data-ds-dark-theme]').waitFor()
+    }
+    const card = await page.locator('[data-composer-card]').boundingBox()
+    const row = await dock.boundingBox()
+    assert.ok(row.y < card.y && row.x >= 0 && row.x + row.width <= width)
+    const readings = await statReadings(dock)
+    if (process.env.SCREENSHOTS) await page.screenshot({ path: '.runtime/stats-' + width + '.png' })
+    const color = await dock.evaluate(node => getComputedStyle(node).backgroundColor)
+    assert.match(color, /^rgb\(/)
+    colors.add(color)
+    assert.deepEqual(readings.map(r => r.text), ['1轮·70次', '9.1M·91%', '25%'])
+    assert.ok(readings.every(r => r.icon > 0 && r.y + r.icon <= card.y && Math.abs(r.y - readings[0].y) <= 1 && !r.clipped))
+  }
+  assert.equal(colors.size, 2)
+  await dock.locator('[data-composer-stat="usage"] button').tap()
+  await page.locator('[data-session-stats-usage]').waitFor()
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 768, height: 745 })
+  await tools.waitFor({ state: 'detached' })
+  assert.match(await dock.innerText(), /1 轮 · 70 次调用.*效率诊断.*9\.1M tok.*缓存命中 91%.*API \$/s)
+  assert.deepEqual(web.errors, [])
+})
 
 test('Codex 模型行独立于输入工具，预测、终端及 Review 保留原交互', { timeout: 120000 }, async t => {
   const web = await start(t)

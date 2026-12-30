@@ -35,16 +35,54 @@
   [data-slot="conversation.input.left"] > [data-plugin]:not([data-plugin="dsh-mobile"]),
   [data-slot="conversation.input.right"] > [data-slot-item]:not(:has(.review-composer-btn)),
   [data-slot="conversation.input.model"] > div > :has(+ div > button[aria-haspopup="menu"])
-),
-[data-composer-card]:has([data-dsm-tools="false"]) + [data-composer-dock] {
+) {
   display: none !important;
 }
 
-/* 额外控件和统计在上，常用操作仍在底边。 */
-[data-composer-card]:has([data-dsm-tools="true"]) + [data-composer-dock] {
+/* 统计移到输入区顶部后，宿主的渐变遮罩在这里仍透明。使用主题实色遮住滚动正文。 */
+[data-composer-card]:has([data-dsm-tools]) + [data-composer-dock] {
   order: -1;
-  padding: 0 0 4px;
+  /* 与队列面板的内缘对齐，底色延伸到输入卡圆角下方。 */
+  width: calc(100% - 4 * var(--dsh-composer-dock-inset));
+  margin-bottom: -3px;
+  padding: 2px 0 5px;
+  gap: clamp(4px, 3vw, 14px);
+  background: var(--dsw-alias-bg-module-platform);
+  border-radius: var(--dsw-radius-lg) var(--dsw-radius-lg) 0 0;
+
+  /* 空会话仍有 Slot 和条目容器。上下文圆环是 Slot 外的直接子项。 */
+  &:not(:has(> :not([data-slot]), > [data-slot] > [data-slot-item] > *)) {
+    display: none;
+  }
+
+  /* 会话效率诊断和活动读数共用一个条目。保留轮尾诊断和其他插件的操作。 */
+  [data-composer-stat="activity"] + span:not([data-composer-stat]) {
+    display: none;
+  }
+
+  /* 缺少缓存分桶或只有输出时，Codex 借用轮次用量按钮，原生窄屏样式只留图标。 */
+  [data-composer-stat="activity"], [data-composer-stat="usage"],
+  [data-plugin="@deepseek-ai/dsh-client-ui-chat"] > span:has(> button[aria-haspopup="dialog"]:not([aria-label])) {
+    --dsm-reading: var(--dsm-usage);
+    &[data-composer-stat="activity"] { --dsm-reading: var(--dsm-activity); }
+    & > * {
+      width: auto;
+      & > span { display: none; }
+      &::after {
+        content: var(--dsm-reading);
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+    }
+  }
+  [data-plugin="@deepseek-ai/dsh-client-ui-chat"] > span > *, & > span > button {
+    gap: 4px;
+    padding-inline: 4px;
+    color: var(--dsw-alias-label-secondary);
+  }
 }
+
+/* 展开时额外控件在上，常用操作仍在底边。 */
 [data-composer-card]:has([data-dsm-tools="true"]) > [data-input-scroll] + div :is(
   div:has(> [data-slot="conversation.input.permission"]),
   [data-slot="conversation.input.left"] > [data-plugin]:not([data-plugin="dsh-mobile"]) > *,

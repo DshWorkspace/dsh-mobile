@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { installMobileEnter } from './enter.js'
+import { useStatReadings } from './stats.js'
 
 /** Global Terminal 挂在 main 同级。只订阅它的开关和数量，沿用原按钮的终端选择逻辑。 */
 function Terminal({ anchor, label, onOpen }) {
@@ -29,10 +30,11 @@ function Terminal({ anchor, label, onOpen }) {
 }
 
 /** 展开时仍使用原 Slot 和原编辑器，避免更换视图丢掉输入法组合、草稿和焦点。 */
-export function Tools({ t, input }) {
+export function Tools({ t, input, useProjection }) {
   const anchor = useRef(null)
   const [expanded, setExpanded] = useState(false)
   useLayoutEffect(() => installMobileEnter(input), [input])
+  useStatReadings(anchor, useProjection, t)
   return <span ref={anchor} data-dsm-tools={expanded}>
     <Button size="sm" variant="ghost" aria-expanded={expanded} aria-label={t('tools')}
       onMouseDown={event => event.preventDefault()} onClick={() => setExpanded(value => !value)}>
