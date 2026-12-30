@@ -39,11 +39,15 @@ jobs:
         with:
           version: 11.21.0
       - name: Test mobile layout on DSH
+        timeout-minutes: 12
         env:
           DSH_BIN: ${{ github.workspace }}/.runtime/host/node_modules/.bin/dsh
         run: |
           npm install --prefix .runtime/host --no-save @deepseek-ai/dsh@0.4.0-rc.1
-          ./node_modules/.bin/playwright-core install --with-deps chromium
+          # 使用运行器上的 Chrome，避免旧版 Playwright 下载浏览器后卡住。
+          CHROMIUM_BIN="$(command -v google-chrome)"
+          export CHROMIUM_BIN
+          "$CHROMIUM_BIN" --version
           npm run test:web
       - name: Validate release notes
         id: notes
