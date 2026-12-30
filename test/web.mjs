@@ -52,6 +52,7 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
   const host = await openHost(extras)
   let browser
   t.after(async () => { await browser?.close(); await host.close() })
+  await writeFile(join(host.home, 'mobile-reference.txt'), '')
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN })
   const errors = []
   async function visit(mobile) {
@@ -70,22 +71,26 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
   const tools = page.locator('[data-dsm-tools] > button').first()
   const button = name => page.getByRole('button', { name, exact: true }).first()
   await tools.waitFor()
-  // 候选菜单先处理 Enter。用隔离工作区中的文件确认真正选中了引用。
-  await writeFile(join(host.home, 'mobile-reference.txt'), '')
+  // 首次查询会异步建立索引。等候选就绪后再返回，避免只关闭尚未加载的菜单外壳。
+  const menu = page.locator('[data-trigger-menu]')
+  const candidate = menu.getByText('mobile-reference.txt', { exact: true }).first()
   await editor.click()
   await page.keyboard.insertText('@mobile-ref')
-  await page.locator('[data-trigger-menu]').waitFor()
+  await candidate.waitFor()
   assert.equal(await requestBack(page), true)
-  await page.locator('[data-trigger-menu]').waitFor({ state: 'hidden' })
+  await menu.waitFor({ state: 'hidden' })
   assert.equal(await editor.innerText(), '@mobile-ref')
-  await editor.press('Control+a')
-  await page.keyboard.insertText('@mobile-reference')
-  await page.locator('[data-trigger-menu]').getByText('mobile-reference.txt', { exact: true }).first().waitFor()
+  // 接着输入应重新触发联想，Enter 选中文件而非插入换行。
+  await page.keyboard.insertText('erence')
+  assert.equal(await editor.innerText(), '@mobile-reference')
+  await candidate.waitFor()
   await editor.press('Enter')
-  await page.locator('[data-trigger-menu]').waitFor({ state: 'hidden' })
+  await menu.waitFor({ state: 'hidden' })
   assert.match(await editor.innerText(), /mobile-reference\.txt/)
-  await editor.press('Control+a')
-  await page.keyboard.insertText('检查连接')
+  // 引用节点挂载后编辑器会恢复选区。等渲染结束再开始下一项换行测试。
+  await settle(page)
+  await editor.fill('检查连接')
+  assert.equal(await editor.innerText(), '检查连接')
   await editor.press('Enter')
   await page.keyboard.insertText('第二行')
   await settle(page)
