@@ -78,9 +78,9 @@ async function start(t, records, reply = '移动端会话验证。') {
   return { ...web, calls, rollout: thread.path }
 }
 
-async function skin(web, mobile) {
+async function skin(web, mobile, deviceScaleFactor = 1) {
   const context = await web.context.browser().newContext({
-    viewport: { width: 360, height: 745 }, hasTouch: mobile, isMobile: mobile, locale: 'zh-CN',
+    viewport: { width: 360, height: 745 }, deviceScaleFactor, hasTouch: mobile, isMobile: mobile, locale: 'zh-CN',
     ...(mobile && { userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36' }),
     storageState: await web.context.storageState(),
   })
@@ -195,8 +195,10 @@ function statReadings(dock) {
   return dock.evaluate(node => [...node.querySelectorAll('button, [data-composer-stat] > span')].filter(b => b.offsetWidth).map(button => {
     const icon = button.querySelector('svg').getBoundingClientRect()
     const after = getComputedStyle(button, '::after').content
+    const style = getComputedStyle(button)
     return { text: button.innerText + (after === 'none' ? '' : JSON.parse(after)),
-      icon: icon.width, y: icon.y, clipped: button.scrollWidth > button.clientWidth }
+      left: icon.left, right: button.getBoundingClientRect().right - parseFloat(style.paddingRight), gap: parseFloat(style.columnGap),
+      icon: icon.width, center: icon.y + icon.height / 2, clipped: button.scrollWidth > button.clientWidth }
   }))
 }
 
@@ -206,14 +208,14 @@ test('会话统计在手机上常驻并精简，展开工具不变，宽屏恢�
     response_id: String(i), model: 'gpt-6.3-astra', usage: { input_tokens, cached_input_tokens, output_tokens: 1000 },
   })
   const web = await start(t, record('event_msg', { type: 'task_started' }), '测试滚动时信息栏能否遮住正文。'.repeat(80))
-  const page = await skin(web, true)
+  const page = await skin(web, true, 2.56)
   const dock = page.locator('[data-composer-dock]')
   const tools = page.locator('[data-dsm-tools] > button').first()
   assert.equal(await dock.isVisible(), false)
   // 先收到仅含输出的记录，没有缓存分母。补齐用量后应原地更新。
   await appendFile(web.rollout, call(0, 0, 0))
   await dock.getByText(/1K tok/).waitFor({ state: 'attached' })
-  assert.deepEqual((await statReadings(dock)).map(r => r.text), ['1轮·1次', '1K'])
+  assert.deepEqual((await statReadings(dock)).map(r => r.text), ['1 轮 · 1 次', '1K'])
   await appendFile(web.rollout, Array.from({ length: 69 }, (_, i) => call(i + 1, 131000, 119210)).join('')
     + record('event_msg', { type: 'token_count', info: { last_token_usage: { total_tokens: 25000 }, model_context_window: 100000 } })
     + record('event_msg', { type: 'task_complete', duration_ms: 700000 }))
@@ -221,23 +223,29 @@ test('会话统计在手机上常驻并精简，展开工具不变，宽屏恢�
   assert.ok(await dock.isVisible(), '收起工具时仍应显示统计')
   await page.locator('[data-conversation-scroll]').evaluate(node => { node.scrollTop = node.scrollHeight / 3 })
   const colors = new Set()
-  for (const width of [360, 320, 430]) {
+  for (const width of [360, 320, 422, 430]) {
     await page.setViewportSize({ width, height: 745 })
-    if (width !== 360) await tools.tap()
+    if (width === 320 || width === 422) await tools.tap()
     if (width === 430) {
       await page.emulateMedia({ colorScheme: 'dark' })
       await page.locator('body[data-ds-dark-theme]').waitFor()
     }
     const card = await page.locator('[data-composer-card]').boundingBox()
     const row = await dock.boundingBox()
-    assert.ok(row.y < card.y && row.x >= 0 && row.x + row.width <= width)
+    assert.ok(row.y + row.height <= card.y && row.x >= 0 && row.x + row.width <= width)
     const readings = await statReadings(dock)
-    if (process.env.SCREENSHOTS) await page.screenshot({ path: '.runtime/stats-' + width + '.png' })
+    if (process.env.SCREENSHOTS) await page.screenshot({ path: '.runtime/stats-' + width + '.png',
+      clip: { x: 0, y: row.y - 64, width, height: row.height + 120 } })
     const color = await dock.evaluate(node => getComputedStyle(node).backgroundColor)
     assert.match(color, /^rgb\(/)
     colors.add(color)
-    assert.deepEqual(readings.map(r => r.text), ['1轮·70次', '9.1M·91%', '25%'])
-    assert.ok(readings.every(r => r.icon > 0 && r.y + r.icon <= card.y && Math.abs(r.y - readings[0].y) <= 1 && !r.clipped))
+    assert.deepEqual(readings.map(r => r.text), ['1 轮 · 70 次', '9.1M · 91%', '25%'])
+    assert.ok(readings.every(r => r.icon > 0 && r.gap === 6 && !r.clipped))
+    assert.ok(readings.every(r => Math.abs(r.center - (row.y + row.height / 2)) < 0.5), JSON.stringify({ row, readings }))
+    // 比较可见内容的位置，避免整行留出了空间，图标和文字却仍旧挤在中间。
+    const left = readings[0].left - card.x
+    const right = card.x + card.width - readings.at(-1).right
+    assert.ok(left < 17 && right < 17 && Math.abs(left - right) < 0.5, JSON.stringify({ width, left, right }))
   }
   assert.equal(colors.size, 2)
   await dock.locator('[data-composer-stat="usage"] button').tap()

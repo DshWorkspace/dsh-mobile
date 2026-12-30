@@ -9,9 +9,9 @@ import composer from './composer.css'
 const id = 'dsh-mobile'
 const labels = {
   zh: { views: '切换视图', actions: '会话操作', tools: '输入工具', terminal: '终端', downloadFailed: '文件下载失败，请重试',
-    turns: '{turns}轮', calls: '{turns}轮·{calls}次', steps: '{turns}轮·{steps}步' },
+    turns: '{turns} 轮', calls: '{turns} 轮 · {calls} 次', steps: '{turns} 轮 · {steps} 步' },
   en: { views: 'Switch view', actions: 'Session actions', tools: 'Composer tools', terminal: 'Terminal', downloadFailed: 'Could not download the file. Try again.',
-    turns: '{turns} turns', calls: '{turns} turns·{calls} calls', steps: '{turns} turns·{steps} steps' },
+    turns: '{turns} turns', calls: '{turns} turns · {calls} calls', steps: '{turns} turns · {steps} steps' },
 }
 
 export const inject = ['slots', 'locale', 'uiResponsive']

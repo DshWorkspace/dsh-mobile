@@ -15,7 +15,7 @@ function usageText(usage, t) {
   if (!total) return
   const tokens = formatTokens(total, t)
   const hit = cacheReadTokens == null ? null : formatCacheHitPercent(cacheReadTokens, total - outputTokens)
-  return hit == null ? tokens : tokens + '·' + hit + '%'
+  return hit == null ? tokens : tokens + ' · ' + hit + '%'
 }
 
 /** 只给当前输入卡的统计栏提供短读数，按钮、图标、读屏名称和浮卡都由原组件维护。 */
