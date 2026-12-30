@@ -32,7 +32,7 @@
 
 [data-composer-card]:has([data-dsm-tools="false"]) > [data-input-scroll] + div :is(
   div:has(> [data-slot="conversation.input.permission"]),
-  [data-slot="conversation.input.left"] > [data-plugin]:not([data-plugin="dsh-mobile"]),
+  [data-slot="conversation.input.left"] > [data-plugin]:not([data-plugin="@lingsamuel/dsh-mobile"]),
   [data-slot="conversation.input.right"] > [data-slot-item]:not(:has(.review-composer-btn)),
   [data-slot="conversation.input.model"] > div > :has(+ div > button[aria-haspopup="menu"])
 ) {
@@ -103,7 +103,7 @@
 /* 展开时额外控件在上，常用操作仍在底边。 */
 [data-composer-card]:has([data-dsm-tools="true"]) > [data-input-scroll] + div :is(
   div:has(> [data-slot="conversation.input.permission"]),
-  [data-slot="conversation.input.left"] > [data-plugin]:not([data-plugin="dsh-mobile"]) > *,
+  [data-slot="conversation.input.left"] > [data-plugin]:not([data-plugin="@lingsamuel/dsh-mobile"]) > *,
   [data-slot="conversation.input.right"] > [data-slot-item]:not(:has(.review-composer-btn)) > *,
   [data-slot="conversation.input.model"] > div > :has(+ div > button[aria-haspopup="menu"]),
   [data-dsm-terminal]

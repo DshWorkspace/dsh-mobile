@@ -225,9 +225,9 @@ test('实际 DSH Web：手机宽度切换、视图、工具、输入与发送', 
   // 从另一个窗口切换插件。停用后面对同一个 DSH 抽屉，网页不应继续吞掉系统返回。
   await desktop.setViewportSize({ width: 1280, height: 800 })
   await desktop.getByRole('button', { name: 'Plugins', exact: true }).click()
-  const entry = desktop.locator('[data-plugin-package="dsh-mobile"]')
+  const entry = desktop.locator('[data-plugin-package="@lingsamuel/dsh-mobile"]')
   await entry.getByRole('button').first().click()
-  const enabled = desktop.getByRole('switch', { name: 'Enable dsh-mobile', exact: true })
+  const enabled = desktop.getByRole('switch', { name: 'Enable @lingsamuel/dsh-mobile', exact: true })
   await enabled.click()
   await tools.waitFor({ state: 'detached' })
   if (inspector) await launcher(page).waitFor()

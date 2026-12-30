@@ -1,6 +1,6 @@
 {
-  "name": "dsh-mobile",
-  "version": "0.0.0",
+  "name": "@lingsamuel/dsh-mobile",
+  "version": "0.1.0",
   "description": "在手机上收起 DSH 会话工具栏，保留原有编辑器和插件操作",
   "type": "module",
   "icon": "./assets/mobile.svg",

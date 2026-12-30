@@ -11,7 +11,7 @@ const runtime = resolve('.runtime')
 
 /** 源码目录用 link，依赖 Host 模块解析的插件用归档安装到 Profile。独立拷贝避免共享硬链接触发热重载。 */
 export function installPlugins(home, profile, extras) {
-  const archive = resolve('artifacts', pkg.name + '-' + pkg.version + '.tgz')
+  const archive = resolve('artifacts', pkg.name.slice(1).replace('/', '-') + '-' + pkg.version + '.tgz')
   const env = { ...process.env, DSH_HOME: home, TMPDIR: home, CI: '1' }
   for (const path of [archive, ...extras]) {
     const source = path.endsWith('.tgz') ? resolve(path) : 'link:' + resolve(path)

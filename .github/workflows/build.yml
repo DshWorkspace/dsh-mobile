@@ -26,7 +26,7 @@ jobs:
       - name: Build plugin archive
         id: package
         run: |
-          name=$(node -p 'require("./package.json").name')
+          name=$(node -p 'require("./package.json").name.slice(1).replace("/", "-")')
           version=$(node -p 'require("./package.json").version')
           if [[ "$GITHUB_REF_TYPE" == tag && "${GITHUB_REF_NAME#v}" != "$version" ]]; then
             echo "::error::Tag $GITHUB_REF_NAME does not match package version $version"
@@ -63,7 +63,7 @@ jobs:
 
   publish-npm:
     needs: build
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && vars.SKIP_NPM_PUBLISH != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -6,7 +6,7 @@ import { installFiles } from './files.js'
 import header from './header.css'
 import composer from './composer.css'
 
-const id = 'dsh-mobile'
+const id = '@lingsamuel/dsh-mobile'
 const labels = {
   zh: { views: '切换视图', actions: '会话操作', tools: '输入工具', terminal: '终端', downloadFailed: '文件下载失败，请重试',
     turns: '{turns} 轮', calls: '{turns} 轮 · {calls} 次', steps: '{turns} 轮 · {steps} 步' },

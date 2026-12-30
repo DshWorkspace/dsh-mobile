@@ -23,7 +23,7 @@ header:has([data-dsm-header]) [data-conversation-header-corner] {
 }
 header:has([data-dsm-header]) :is(
   div:has(> [data-slot="conversation.session.header.actions"]),
-  [data-slot="conversation.session.header.utilities"] > :not([data-plugin="dsh-mobile"]) > *,
+  [data-slot="conversation.session.header.utilities"] > :not([data-plugin="@lingsamuel/dsh-mobile"]) > *,
   [data-slot="conversation.session.header.utilities"] + [data-slot-factory="contextMenu.button"] > *
 ) {
   order: 2;
@@ -39,7 +39,7 @@ header:has([data-dsm-header="actions"]) div:has(> [data-slot="conversation.sessi
 }
 header:has([data-dsm-header]:not([data-dsm-header="actions"])) :is(
   div:has(> [data-slot="conversation.session.header.actions"]),
-  [data-slot="conversation.session.header.utilities"] > :not([data-plugin="dsh-mobile"]),
+  [data-slot="conversation.session.header.utilities"] > :not([data-plugin="@lingsamuel/dsh-mobile"]),
   [data-slot="conversation.session.header.utilities"] + [data-slot-factory="contextMenu.button"]
 ) {
   display: none !important;
