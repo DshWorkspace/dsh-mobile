@@ -33,7 +33,6 @@ jobs:
             exit 1
           fi
           # npm 可信发布会核对安装包中的仓库地址。
-          npm pkg set repository.type=git "repository.url=git+${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
           npm run package:plugin
           printf 'archive=%s-%s.tgz\n' "$name" "$version" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@v4
